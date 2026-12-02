@@ -70,4 +70,38 @@ class HtmlLinkParserTest {
     fun `빈 문서는 빈 결과`() {
         assertTrue(HtmlLinkParser.parse("", "https://example.com").isEmpty())
     }
+
+    @Test
+    fun `사진 요소와 srcset 을 줍는다`() {
+        val page = """
+            <html><body>
+              <img src="/img/photo.jpg" alt="현장 사진">
+              <img src="/img/tiny.gif" width="1" height="1" alt="픽셀">
+              <img src="/img/lazy.png" data-src="/img/lazy-real.png" alt="게으른">
+              <picture>
+                <source srcset="/img/small.webp 480w, /img/big.webp 1200w">
+                <img src="/img/fallback.jpg" alt="그림">
+              </picture>
+            </body></html>
+        """.trimIndent()
+        val links = HtmlLinkParser.parse(page, "https://example.com/news/1")
+
+        assertTrue(links.any { it.url == "https://example.com/img/photo.jpg" && it.image })
+        assertTrue(links.any { it.url == "https://example.com/img/big.webp" })
+        assertTrue(links.any { it.url == "https://example.com/img/fallback.jpg" })
+        assertFalse(links.any { it.url.endsWith("tiny.gif") })
+    }
+
+    @Test
+    fun `영상 요소는 media 로 표시한다`() {
+        val page = """
+            <html><body>
+              <video src="/media/clip.mp4"></video>
+              <iframe src="https://player.example.com/embed/1"></iframe>
+            </body></html>
+        """.trimIndent()
+        val links = HtmlLinkParser.parse(page, "https://example.com")
+        assertTrue(links.first { it.url.endsWith("clip.mp4") }.media)
+        assertTrue(links.first { it.url.contains("player.example.com") }.media)
+    }
 }

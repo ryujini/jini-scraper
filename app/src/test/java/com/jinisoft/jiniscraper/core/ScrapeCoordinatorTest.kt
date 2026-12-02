@@ -698,6 +698,30 @@ class ScrapeCoordinatorTest {
     }
 
     @Test
+    fun `사진 링크도 따로 모은다`() = runBlocking {
+        val board = "https://example.com/board"
+        val source = FakeSource(
+            static = mapOf(
+                board to PageContent(finalUrl = board, html = "<a href='/n/1'>사진 자료</a>"),
+                "https://example.com/n/1" to PageContent(
+                    "https://example.com/n/1",
+                    html = "<img src='/img/photo.jpg' alt='현장'><img src='/img/logo.png'><a href='/a.pdf'>a</a>",
+                ),
+            ),
+        )
+        val outcome = coordinator(source).run(
+            request = ScrapeRequest(
+                TargetKind.URL, board, "", mode = ProcessMode.STATIC, collectKind = ResultKind.IMAGE,
+            ),
+            onProgress = { },
+        )
+        val result = (outcome as ScrapeOutcome.Success).result
+        assertEquals(1, result.imageCount)
+        assertEquals(0, result.downloadCount)
+        assertTrue(result.links.first { it.url.endsWith("/n/1") }.images.first().url.endsWith("photo.jpg"))
+    }
+
+    @Test
     fun `같은 주소는 한 번만 방문한다`() = runBlocking {
         val board = "https://example.com/board"
         val source = FakeSource(

@@ -287,12 +287,7 @@ fun MainScreen(
                     Text("추출 종류", style = MaterialTheme.typography.labelMedium, color = JiniColors.Muted)
                     Spacer(Modifier.height(6.dp))
                     SegmentedRow(
-                        options = listOf(
-                            ResultKind.ALL to "전체",
-                            ResultKind.DOWNLOAD to "다운로드",
-                            ResultKind.VIDEO to "동영상",
-                            ResultKind.NEWS to "뉴스",
-                        ),
+                        options = ResultKind.values().map { it to it.shortLabel },
                         selected = collectKind,
                         enabled = !busy,
                         onSelect = { collectKind = it },
@@ -654,6 +649,7 @@ private fun ResultSummary(
             InfoChip("다운로드 ${result.downloadCount}", color = JiniColors.Amber)
             InfoChip("동영상 ${result.videoCount}", color = Color(0xFF8FA9FF))
             InfoChip("뉴스 ${result.newsCount}", color = Color(0xFF9BE38B))
+            InfoChip("사진 ${result.imageCount}", color = Color(0xFFFF9AC4))
             if (result.adSkipped > 0) {
                 InfoChip("광고 ${result.adSkipped} 제외", color = JiniColors.Muted)
             }
@@ -792,6 +788,10 @@ private fun SearchLinkCard(
                 Spacer(Modifier.width(4.dp))
                 InfoChip("뉴스 ${link.news.size}", color = Color(0xFF9BE38B))
             }
+            if (link.images.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                InfoChip("사진 ${link.images.size}", color = Color(0xFFFF9AC4))
+            }
         }
         link.links.forEach { item ->
             LinkRow(item = item, onCopy = onCopy, onOpen = onOpen)
@@ -811,14 +811,17 @@ private fun SearchLinkCard(
 private fun LinkRow(item: DownloadLink, onCopy: (String) -> Unit, onOpen: (String) -> Unit) {
     val isVideo = item.kind == LinkKind.VIDEO
     val isNews = item.kind == LinkKind.NEWS
+    val isImage = item.kind == LinkKind.IMAGE
     val tag = when {
         isVideo -> "동영상"
         isNews -> "뉴스"
+        isImage -> "사진"
         else -> "파일"
     }
     val tagColor = when {
         isVideo -> Color(0xFF8FA9FF)
         isNews -> Color(0xFF9BE38B)
+        isImage -> Color(0xFFFF9AC4)
         else -> JiniColors.Amber
     }
     Column(
@@ -864,6 +867,7 @@ private fun LinkRow(item: DownloadLink, onCopy: (String) -> Unit, onOpen: (Strin
                     text = when {
                         isVideo -> "영상 보기"
                         isNews -> "기사 보기"
+                        isImage -> "사진 보기"
                         else -> "앱에서 열기"
                     },
                     color = JiniColors.Mint,

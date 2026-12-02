@@ -341,7 +341,7 @@ class ScrapeCoordinator(
                 ScrapeProgress.Stage.DONE,
                 (if (targetReached) "목표 건수 도달 · " else "완료 · ") +
                     "검색 링크 ${result.links.size}개 · 다운로드 ${result.downloadCount}개 · " +
-                    "동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개",
+                    "동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개 · 사진 ${result.imageCount}개",
                 null,
                 result.fileCount,
                 result.links.size,
@@ -447,16 +447,22 @@ class ScrapeCoordinator(
         } else {
             emptyList()
         }
+        val nonVideo = nonNews.filterNot { VideoDetector.isVideoLink(it) }
         val downloads = if (wantAll || request.collectKind == ResultKind.DOWNLOAD) {
             DownloadDetector.extract(
-                nonNews.filterNot { VideoDetector.isVideoLink(it) },
+                nonVideo.filterNot { ImageDetector.isImageLink(it) },
                 url,
                 limit,
             )
         } else {
             emptyList()
         }
-        val found = news + videos + downloads
+        val images = if (wantAll || request.collectKind == ResultKind.IMAGE) {
+            ImageDetector.extract(nonVideo, url, limit)
+        } else {
+            emptyList()
+        }
+        val found = news + videos + downloads + images
         return SearchLink(
             title = title.ifBlank { UrlTools.host(url) }.take(200),
             url = url,

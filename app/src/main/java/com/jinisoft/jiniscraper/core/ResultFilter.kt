@@ -1,11 +1,12 @@
 package com.jinisoft.jiniscraper.core
 
 /** 결과 화면에서 고를 수 있는 링크 종류(콤보박스 항목). */
-enum class ResultKind(val label: String) {
-    ALL("전체"),
-    DOWNLOAD("다운로드 링크"),
-    VIDEO("동영상 링크"),
-    NEWS("뉴스 링크"),
+enum class ResultKind(val label: String, val shortLabel: String) {
+    ALL("전체", "전체"),
+    DOWNLOAD("다운로드 링크", "다운로드"),
+    VIDEO("동영상 링크", "동영상"),
+    NEWS("뉴스 링크", "뉴스"),
+    IMAGE("사진 링크", "사진"),
 }
 
 /**
@@ -17,12 +18,12 @@ enum class ResultKind(val label: String) {
 object ResultFilter {
 
     fun apply(result: ScrapeResult, kind: ResultKind): List<SearchLink> {
-        if (kind == ResultKind.ALL) return result.links
         val wanted = when (kind) {
+            ResultKind.ALL -> return result.links
             ResultKind.DOWNLOAD -> LinkKind.DOWNLOAD
             ResultKind.VIDEO -> LinkKind.VIDEO
             ResultKind.NEWS -> LinkKind.NEWS
-            ResultKind.ALL -> return result.links
+            ResultKind.IMAGE -> LinkKind.IMAGE
         }
         return result.links.mapNotNull { link ->
             val kept = link.links.filter { it.kind == wanted }
@@ -35,6 +36,7 @@ object ResultFilter {
         ResultKind.DOWNLOAD -> result.downloadCount
         ResultKind.VIDEO -> result.videoCount
         ResultKind.NEWS -> result.newsCount
+        ResultKind.IMAGE -> result.imageCount
     }
 
     fun isEmpty(result: ScrapeResult, kind: ResultKind): Boolean = count(result, kind) == 0

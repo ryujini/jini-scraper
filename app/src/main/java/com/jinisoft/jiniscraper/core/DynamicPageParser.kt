@@ -30,6 +30,7 @@ object DynamicPageParser {
                     text = item.optString("t", "").take(300),
                     downloadAttr = item.optBoolean("d", false),
                     media = item.optBoolean("m", false),
+                    image = item.optBoolean("i", false),
                 )
             }
         }

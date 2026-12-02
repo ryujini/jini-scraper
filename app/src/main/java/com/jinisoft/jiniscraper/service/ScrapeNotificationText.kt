@@ -45,9 +45,12 @@ object ScrapeNotificationText {
         val result = state.result ?: return "스크랩을 마쳤습니다"
         val ads = if (result.adSkipped > 0) " · 광고 ${result.adSkipped}건 제외" else ""
         val prefix = if (result.targetReached) "목표 건수 도달 · " else ""
+        val extra = buildString {
+            if (result.newsCount > 0) append(" · 뉴스 ${result.newsCount}건")
+            if (result.imageCount > 0) append(" · 사진 ${result.imageCount}건")
+        }
         return prefix + "다운로드 ${result.downloadCount}건 · 동영상 ${result.videoCount}건" +
-            (if (result.newsCount > 0) " · 뉴스 ${result.newsCount}건" else "") +
-            " 수집 완료 (검색 링크 ${result.links.size}개)$ads"
+            extra + " 수집 완료 (검색 링크 ${result.links.size}개)$ads"
     }
 
     fun showsStopAction(phase: ScrapePhase): Boolean =

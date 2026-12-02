@@ -12,7 +12,8 @@ object ResultFormatter {
         builder.append("검색 링크 ").append(result.links.size).append("개 · ")
             .append("다운로드 링크 ").append(result.downloadCount).append("개 · ")
             .append("동영상 링크 ").append(result.videoCount).append("개 · ")
-            .append("뉴스 링크 ").append(result.newsCount).append("개")
+            .append("뉴스 링크 ").append(result.newsCount).append("개 · ")
+            .append("사진 링크 ").append(result.imageCount).append("개")
         if (result.adSkipped > 0) builder.append(" · 광고 ").append(result.adSkipped).append("건 제외")
         builder.append('\n')
 
@@ -23,6 +24,7 @@ object ResultFormatter {
                 val tag = when (item.kind) {
                     LinkKind.VIDEO -> "동영상"
                     LinkKind.NEWS -> "뉴스"
+                    LinkKind.IMAGE -> "사진"
                     LinkKind.DOWNLOAD -> "다운로드"
                 }
                 builder.append("   - [").append(tag).append("] ").append(item.url)

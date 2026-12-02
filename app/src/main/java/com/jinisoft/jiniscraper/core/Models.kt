@@ -69,6 +69,7 @@ data class RawLink(
     val text: String = "",
     val downloadAttr: Boolean = false,
     val media: Boolean = false,
+    val image: Boolean = false,
 )
 
 /**
@@ -98,8 +99,8 @@ data class ScrapeProgress(
     enum class Stage { LOADING, COLLECTING, DOWNLOADS, DONE }
 }
 
-/** 링크 종류 — 결과 화면의 콤보(다운로드/동영상/뉴스)가 이 값을 씁니다. */
-enum class LinkKind { DOWNLOAD, VIDEO, NEWS }
+/** 링크 종류 — 결과 화면의 콤보(다운로드/동영상/뉴스/사진)가 이 값을 씁니다. */
+enum class LinkKind { DOWNLOAD, VIDEO, NEWS, IMAGE }
 
 /** 검색 링크 안에서 찾은 링크(파일 다운로드 또는 동영상). */
 data class DownloadLink(
@@ -119,6 +120,7 @@ data class SearchLink(
     val downloads: List<DownloadLink> get() = links.filter { it.kind == LinkKind.DOWNLOAD }
     val videos: List<DownloadLink> get() = links.filter { it.kind == LinkKind.VIDEO }
     val news: List<DownloadLink> get() = links.filter { it.kind == LinkKind.NEWS }
+    val images: List<DownloadLink> get() = links.filter { it.kind == LinkKind.IMAGE }
 }
 
 /** 스크랩 최종 결과. */
@@ -138,7 +140,8 @@ data class ScrapeResult(
     val downloadCount: Int get() = links.sumOf { link -> link.downloads.size }
     val videoCount: Int get() = links.sumOf { link -> link.videos.size }
     val newsCount: Int get() = links.sumOf { link -> link.news.size }
-    val fileCount: Int get() = downloadCount + videoCount + newsCount
+    val imageCount: Int get() = links.sumOf { link -> link.images.size }
+    val fileCount: Int get() = downloadCount + videoCount + newsCount + imageCount
 }
 
 /** 스크랩 실행 결과. */

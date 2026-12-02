@@ -179,12 +179,12 @@ class WebViewDynamicSource(private val context: Context) {
               try {
                 var out = [], seen = {}, limit = 4000;
                 function abs(u) { try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
-                function push(u, t, d, m) {
+                function push(u, t, d, m, i) {
                   u = abs(u || '');
                   if (!u || !/^https?:/i.test(u)) return;
                   if (seen[u]) return;
                   seen[u] = 1;
-                  out.push({ u: u, t: (t || '').replace(/\s+/g, ' ').trim().slice(0, 300), d: !!d, m: !!m });
+                  out.push({ u: u, t: (t || '').replace(/\s+/g, ' ').trim().slice(0, 300), d: !!d, m: !!m, i: !!i });
                 }
                 var els = document.querySelectorAll('a[href],area[href],[data-href],[data-url],[data-download-url],[data-file],[data-link]');
                 for (var i = 0; i < els.length && out.length < limit; i++) {
@@ -197,10 +197,33 @@ class WebViewDynamicSource(private val context: Context) {
                   var dl = el.hasAttribute('download') || el.hasAttribute('data-download-url');
                   push(href, text, dl);
                 }
-                var media = document.querySelectorAll('video[src],source[src],iframe[src],embed[src],track[src]');
+                var media = document.querySelectorAll('video[src],video source[src],audio source[src],iframe[src],embed[src],track[src]');
                 for (var j = 0; j < media.length && out.length < limit; j++) {
                   var m = media[j];
-                  push(m.getAttribute('src'), m.getAttribute('title') || '', false, true);
+                  push(m.getAttribute('src'), m.getAttribute('title') || '', false, true, false);
+                }
+                var imgs = document.querySelectorAll('img');
+                for (var k = 0; k < imgs.length && out.length < limit; k++) {
+                  var im = imgs[k];
+                  var w = parseInt(im.getAttribute('width') || '0', 10) || 0;
+                  var hgt = parseInt(im.getAttribute('height') || '0', 10) || 0;
+                  if ((w > 0 && w <= 2) || (hgt > 0 && hgt <= 2)) continue;
+                  var src = im.getAttribute('src') || im.getAttribute('data-src') ||
+                            im.getAttribute('data-original') || im.getAttribute('data-lazy-src') || '';
+                  var alt = im.getAttribute('alt') || im.getAttribute('title') || '';
+                  push(src, alt, false, false, true);
+                  var set = im.getAttribute('srcset') || im.getAttribute('data-srcset') || '';
+                  if (set) {
+                    var best = '', bestWeight = -1;
+                    var parts = set.split(',');
+                    for (var p = 0; p < parts.length; p++) {
+                      var bits = parts[p].trim().split(/\s+/);
+                      var cand = bits[0] || '';
+                      var weight = parseFloat((bits[1] || '0').replace(/[wx]/, '')) || 0;
+                      if (cand && weight >= bestWeight) { best = cand; bestWeight = weight; }
+                    }
+                    if (best && best !== src) push(best, alt, false, false, true);
+                  }
                 }
                 var body = (document.body && document.body.innerText) ? document.body.innerText : '';
                 return JSON.stringify({

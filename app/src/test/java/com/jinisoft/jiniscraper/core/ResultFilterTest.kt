@@ -39,14 +39,21 @@ class ResultFilterTest {
                     ),
                 ),
             ),
-            SearchLink(title = "링크 없음", url = "https://example.com/d"),
+            SearchLink(
+                title = "사진",
+                url = "https://example.com/d",
+                links = listOf(
+                    DownloadLink("https://example.com/a/photo.jpg", "사진", "https://example.com/d", LinkKind.IMAGE),
+                ),
+            ),
+            SearchLink(title = "링크 없음", url = "https://example.com/e"),
         ),
     )
 
     @Test
     fun `전체는 모든 검색 링크를 그대로`() {
         val filtered = ResultFilter.apply(sample(), ResultKind.ALL)
-        assertEquals(4, filtered.size)
+        assertEquals(5, filtered.size)
     }
 
     @Test
@@ -67,11 +74,20 @@ class ResultFilterTest {
     @Test
     fun `종류별 개수`() {
         val result = sample()
-        assertEquals(4, ResultFilter.count(result, ResultKind.ALL))
+        assertEquals(5, ResultFilter.count(result, ResultKind.ALL))
         assertEquals(1, ResultFilter.count(result, ResultKind.DOWNLOAD))
         assertEquals(2, ResultFilter.count(result, ResultKind.VIDEO))
         assertEquals(1, ResultFilter.count(result, ResultKind.NEWS))
+        assertEquals(1, ResultFilter.count(result, ResultKind.IMAGE))
         assertTrue(ResultFilter.isEmpty(sample().copy(links = emptyList()), ResultKind.VIDEO))
+    }
+
+    @Test
+    fun `사진만 고르면 사진 링크만 남는다`() {
+        val filtered = ResultFilter.apply(sample(), ResultKind.IMAGE)
+        assertEquals(1, filtered.size)
+        assertEquals("사진", filtered[0].title)
+        assertTrue(filtered[0].links.all { it.kind == LinkKind.IMAGE })
     }
 
     @Test

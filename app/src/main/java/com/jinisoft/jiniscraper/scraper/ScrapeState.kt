@@ -89,7 +89,7 @@ class ScrapeStateMachine(private val clock: () -> Long = { System.currentTimeMil
             resume = null,
             progress = ScrapeProgress(
                 stage = ScrapeProgress.Stage.DONE,
-                message = "완료 · 검색 링크 ${result.links.size}개 · 다운로드 ${result.downloadCount}개 · 동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개",
+                message = "완료 · 검색 링크 ${result.links.size}개 · 다운로드 ${result.downloadCount}개 · 동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개 · 사진 ${result.imageCount}개",
                 collected = result.fileCount,
                 total = result.links.size,
             ),
