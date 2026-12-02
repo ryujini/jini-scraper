@@ -66,6 +66,7 @@ class UpdateManager(private val context: Context) {
         val target = File(dir, "jini-scraper-${release.versionName}.apk")
         val temp = File(dir, "jini-scraper-${release.versionName}.apk.part")
         temp.delete()
+        target.delete()
 
         val request = Request.Builder().url(url)
             .header("User-Agent", "jini-scraper-android/${BuildConfig.VERSION_NAME}")
@@ -88,6 +89,10 @@ class UpdateManager(private val context: Context) {
             }
         }
         temp.renameTo(target)
+        if (!target.exists()) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
         target
     }
 
