@@ -33,6 +33,7 @@ class WebViewDynamicSource(private val context: Context) {
 
     private var webView: WebView? = null
     private var mainFrameStatus: Int = 200
+    private var interactive = false
 
     val available: Boolean get() = webView != null
 
@@ -41,6 +42,17 @@ class WebViewDynamicSource(private val context: Context) {
         if (webView === view) return
         webView = view
         configure(view)
+        applyTouchPolicy(view)
+    }
+
+    /** 사람 확인 화면일 때만 손가락 입력을 받습니다(뒤에 깔린 웹뷰가 실수로 눌리지 않게). */
+    fun setInteractive(value: Boolean) {
+        interactive = value
+        webView?.let { applyTouchPolicy(it) }
+    }
+
+    private fun applyTouchPolicy(view: WebView) {
+        view.setOnTouchListener { _, _ -> !interactive }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

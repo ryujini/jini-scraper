@@ -97,6 +97,10 @@ class MainActivity : ComponentActivity() {
 
                 BackHandler(enabled = showSettings) { showSettings = false }
 
+                LaunchedEffect(state.phase) {
+                    app.dynamicSource.setInteractive(state.phase == ScrapePhase.NEEDS_MANUAL)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

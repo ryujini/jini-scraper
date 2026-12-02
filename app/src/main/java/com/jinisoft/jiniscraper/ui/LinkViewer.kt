@@ -207,7 +207,6 @@ fun LinkViewerScreen(url: String, onClose: () -> Unit) {
                     Text("URL 복사")
                 }
                 Spacer(Modifier.weight(1f))
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(1.dp), tint = JiniColors.Surface)
             }
         }
     }

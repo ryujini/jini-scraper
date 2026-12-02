@@ -94,6 +94,9 @@ class ScraperForegroundService : Service() {
                     if (state.phase == ScrapePhase.NEEDS_MANUAL && !manualNotified) {
                         manualNotified = true
                         ScrapeNotifications.notifyManual(this@ScraperForegroundService, state)
+                    } else if (state.phase != ScrapePhase.NEEDS_MANUAL) {
+                        manualNotified = false
+                        ScrapeNotifications.cancelManual(this@ScraperForegroundService)
                     }
                 }
             }
