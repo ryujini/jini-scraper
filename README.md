@@ -122,7 +122,7 @@ app/src/main/java/com/jinisoft/jiniscraper/
   service/   포그라운드 서비스와 알림
   update/    최신 버전 확인·APK 다운로드·설치
   ui/        Compose 화면 (입력, 결과, 내장 웹뷰, 설정)
-app/src/test/java/...   단위 테스트 130여 개
+app/src/test/java/...   단위 테스트 133개
 ```
 
 ## 주의
