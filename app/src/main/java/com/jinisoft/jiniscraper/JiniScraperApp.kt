@@ -1,0 +1,37 @@
+package com.jinisoft.jiniscraper
+
+import android.app.Application
+import android.webkit.CookieManager
+import com.jinisoft.jiniscraper.data.SettingsStore
+import com.jinisoft.jiniscraper.net.OkHttpStaticSource
+import com.jinisoft.jiniscraper.scraper.ScrapeCenter
+import com.jinisoft.jiniscraper.service.ScrapeNotifications
+import com.jinisoft.jiniscraper.service.ScraperForegroundService
+import com.jinisoft.jiniscraper.web.WebViewDynamicSource
+
+/**
+ * 앱이 살아 있는 동안 하나뿐인 것들을 준비합니다.
+ *
+ * 스크랩 실행기([ScrapeCenter])를 여기서 설치하기 때문에, 화면이 사라진 뒤에도
+ * 포그라운드 서비스와 함께 스크랩 작업이 이어집니다.
+ */
+class JiniScraperApp : Application() {
+
+    lateinit var dynamicSource: WebViewDynamicSource
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        dynamicSource = WebViewDynamicSource(this)
+        ScrapeNotifications.createChannels(this)
+        CookieManager.getInstance().setAcceptCookie(true)
+        ScrapeCenter.install(
+            static = OkHttpStaticSource(
+                cookieProvider = { url -> runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull() },
+            ),
+            dynamic = dynamicSource,
+            scrapeOptions = SettingsStore(this).scrapeOptions(),
+            onRunStarted = { ScraperForegroundService.start(this) },
+        )
+    }
+}

@@ -1,0 +1,131 @@
+# 🕷️ 지니스크랩 (Jini Scraper) v1.0.0
+
+**검색 링크부터 다운로드·동영상·뉴스 주소까지 한 번에 모아 주는 안드로이드 앱입니다.**
+정적(OkHttp + Jsoup)과 동적(WebView) 엔진을 상황에 맞게 써서, 자바스크립트로 그려지는 페이지까지 읽습니다.
+광고·트래킹 리다이렉트는 걷어내고, 사람 확인(캡차) 화면에서는 스스로 멈춰 사용자가 직접 통과하게 합니다.
+
+- 패키지: `com.jinisoft.jiniscraper`
+- 버전: **1.0.0** (`versionCode 1`)
+- 최소 지원: Android 8.0 (API 26) / 대상: API 34
+- 서명: 지니 앱 공용 키 `CN=Jini Apps`
+  (`SHA-256 4ef694473149b386435b47247aa2804ccde50bcc74dabdaf4bc033cebff7af2a`)
+
+## 무엇을 할 수 있나
+
+### 검색 대상
+- **Google 검색**, **네이버 검색**(뉴스 탭 포함), **직접 URL**(게시판·자료실·검색 페이지 등)
+- 키워드 문법: **공백 = 모두 포함(교집합)**, **쉼표(,) = 하나라도 포함(합집합)**
+  - `에임드바이오 보호예수` → 두 단어가 모두 있는 링크
+  - `에임드바이오, 현대무벡스` → 둘 중 하나라도 있는 링크 (그룹마다 따로 검색해 합칩니다)
+
+### 검색 조건
+- **탐색 깊이**: 1~5단계 (기본 2단계). 1단계는 현재 페이지의 링크만, 2단계부터 그 링크 안으로 들어갑니다.
+- **추출 종류**: 전체 / 다운로드 링크 / 동영상 링크 / 뉴스 링크
+- **목표 추출 건수**: 도달하면 남은 페이지를 살펴보지 않고 바로 끝냅니다(0 또는 빈칸 = 제한 없음).
+- **페이지 처리 방식**: 자동(정적 우선 → 필요 시 동적) / 정적 / 동적
+- **검색 링크 내부까지 들어가기** 옵션과 한 번에 살펴볼 검색 링크 수(10·20·30·50)
+
+### 수집하는 링크
+- **다운로드**: `.pdf`, `.zip`, `.rar`, `.7z`, `.apk`, `.exe`, `.dmg`, `.iso`, `.tar.gz`, `.hwp`, `.docx`, `.xlsx` 등
+  파일 확장자, `a[download]`, `/download/`, `getfile`, `?file=` 같은 다운로드 경로
+- **동영상**: `.mp4`, `.m3u8`, `.webm`, `.mkv`, `.avi`, `.mov`, `.mpd` 와 `<video>`·`<source>`·`<iframe>` 링크
+- **뉴스**: `n.news.naver.com/mnews/article/...`, `news.naver.com/main/read.naver`, 주요 언론사·경제지의
+  기사 주소(`/news/`, `/article/`, `/view/`, 날짜·기사 번호 패턴)
+- **광고·트래킹 제외**: `doubleclick.net`, `googlesyndication.com`, `googleadservices.com`,
+  `adservice.google.*`, `taboola`, `outbrain`, `criteo`, `adnxs`, `popads`, `propellerads` 등
+  도메인과 `aclk`, `pagead`, `/ads/`, `adurl=` 같은 경로·파라미터
+- **리다이렉트 풀기**: 구글 `/url?q=`, 페이스북 `l.php?u=`, 덕덕고 `uddg=`, 빙 `u=a1...` → 실제 주소로 정리
+
+### 화면
+- **결과 콤보**: 전체 / 다운로드 링크 / 동영상 링크 / 뉴스 링크 — 고르면 목록이 바로 걸러집니다.
+- **진행 중 실시간 결과**: 스크랩이 도는 동안에도 지금까지 모은 링크가 목록에 쌓입니다.
+- **내장 WebView**: 목록의 링크를 누르면 외부 브라우저로 나가지 않고 앱 안에서 엽니다.
+  (닫기·뒤로·새로고침·외부 열기·URL 복사, 파일 링크는 다운로드 관리자로)
+- **복사/공유**: 링크별 복사, 전체 링크 복사, 결과 텍스트 공유
+
+### 사람 확인(차단) 대응
+- 캡차, Cloudflare "Just a moment", 403/429 차단, 구글 "unusual traffic" 화면을 알아채면 **그 자리에서 멈춥니다.**
+- 상태바 알림과 화면 배너로 알려 주고, 내장 WebView에서 사용자가 직접 확인을 마친 뒤
+  **`확인 완료 · 이어서 진행`** 을 누르면 **멈췄던 지점부터** 이어서 스크랩합니다(쿠키 유지).
+- **`건너뛰기`** 로 그 페이지만 넘길 수도 있습니다.
+- 캡차를 자동으로 풀지 않습니다. 판별·대기·사용자 확인 흐름만 제공합니다.
+
+### 백그라운드
+- 스크랩은 포그라운드 서비스(`dataSync`)와 `WakeLock`으로 돌아서, 앱을 내리거나 화면이 꺼져도 계속됩니다.
+- 상태바 알림에 진행 단계·수집 개수가 실시간 표시되고, 알림에서 **중지/건너뛰기**가 됩니다.
+- 끝나면 진행 알림을 지우고 **`지니스크랩 완료`** 알림을 새 ID로 남깁니다
+  (`다운로드 N건 · 동영상 M건 수집 완료`, 누르면 결과 화면).
+- 페이지 사이에는 사람처럼 **0.8~2.0초 랜덤 대기**를 두고, WebView와 같은 User-Agent·쿠키를 씁니다.
+
+### 업데이트
+- 설정에서 현재 버전(`v1.0.0`)을 보고 **최신 버전 확인**을 누르면
+  `https://api.github.com/repos/ryujini/jini-scraper/releases/latest` 와 비교합니다.
+- 새 버전이 있으면 APK를 받아 `FileProvider` + `REQUEST_INSTALL_PACKAGES`로 바로 설치 화면을 엽니다.
+
+## 권한
+
+| 권한 | 쓰임 |
+| --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | 페이지를 받아 오기 |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS` | 백그라운드 스크랩과 진행 알림 |
+| `WAKE_LOCK` | 화면이 꺼져도 작업 유지 |
+| `REQUEST_INSTALL_PACKAGES` | 앱 안에서 새 버전 설치 |
+| `WRITE_EXTERNAL_STORAGE` (API 28 이하) | 내장 WebView에서 받은 파일 저장 |
+
+## 쓰는 법
+
+1. 대상을 고릅니다(Google / 네이버 / 직접 URL).
+2. 키워드(또는 주소)를 넣습니다. 여러 단어는 공백, 여러 후보는 쉼표로 구분합니다.
+3. 탐색 깊이·추출 종류·목표 건수를 정합니다.
+4. **스크랩 시작** — 진행 상황은 화면과 알림에 동시에 보입니다.
+5. 결과 콤보로 종류를 골라 보고, 링크를 눌러 앱 안에서 확인합니다.
+
+## 빌드
+
+```sh
+export JAVA_HOME=/path/to/jdk17
+./gradlew testDebugUnitTest    # 단위 테스트
+./gradlew lintDebug            # lint
+./gradlew assembleRelease      # 릴리스 APK
+```
+
+서명 키를 환경변수로 넘기면 그 키로 서명합니다(없으면 debug 키).
+
+```sh
+export SIGNING_KEY_FILE=/path/to/jini-apps-release.p12
+export SIGNING_STORE_PASS=...
+export SIGNING_ALIAS=jini-release
+export SIGNING_KEY_PASS=...
+./gradlew assembleRelease
+```
+
+릴리스 APK를 공용 키로 다시 서명하고 지문을 확인하는 절차:
+
+```sh
+BT=$ANDROID_HOME/build-tools/34.0.0
+$BT/zipalign -p -f 4 app-release.apk aligned.apk
+$BT/apksigner sign --ks jini-apps-release.p12 --ks-key-alias jini-release \
+  --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+  --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+  --out jini-scraper-v1.0.0.apk aligned.apk
+$BT/apksigner verify --print-certs jini-scraper-v1.0.0.apk
+```
+
+## 구조
+
+```
+app/src/main/java/com/jinisoft/jiniscraper/
+  core/      모델·URL 도구·광고 필터·HTML 파서·다운로드/동영상/뉴스 판별·BFS 진행자
+  net/       정적 엔진 (OkHttp, WebView와 같은 UA·쿠키)
+  web/       동적 엔진 (WebView + JS 추출), 다운로드 관리자 연결
+  scraper/   앱 전역 실행기와 상태 기계 (화면·서비스가 같은 StateFlow를 봄)
+  service/   포그라운드 서비스와 알림
+  update/    최신 버전 확인·APK 다운로드·설치
+  ui/        Compose 화면 (입력, 결과, 내장 웹뷰, 설정)
+app/src/test/java/...   단위 테스트 130여 개
+```
+
+## 주의
+
+이 앱은 **범용 스크래핑 도구**입니다. 특정 불법 복제·저작권 침해 사이트를 위한 기능이나 프리셋은 없습니다.
+사이트의 이용 규칙과 저작권을 지켜 사용해 주세요. 차단을 우회하는 기능(캡차 자동 해결 등)은 넣지 않았습니다.
