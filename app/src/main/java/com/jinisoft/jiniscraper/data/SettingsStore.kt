@@ -12,6 +12,18 @@ object ScrapeSettingsSpec {
         if (value in MAX_LINK_OPTIONS) value else DEFAULT_MAX_LINKS
 }
 
+/** 화면 테마. 기본(라이트)과 다크 두 가지입니다. */
+enum class ThemeMode {
+    LIGHT,
+    DARK,
+    ;
+
+    companion object {
+        fun from(raw: String?): ThemeMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DARK
+    }
+}
+
 /** 기기에 저장하는 스크랩 설정. */
 class SettingsStore(context: Context) {
 
@@ -30,6 +42,20 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_FOLLOW_LINKS, value).apply()
     }
 
+    /** 외부 인터넷 연결 허용(기본값 켜짐). */
+    fun externalNetworkAllowed(): Boolean = prefs.getBoolean(KEY_EXTERNAL_NETWORK, true)
+
+    fun setExternalNetworkAllowed(value: Boolean) {
+        prefs.edit().putBoolean(KEY_EXTERNAL_NETWORK, value).apply()
+    }
+
+    /** 화면 테마(기본값 다크 — 지금까지의 화면 그대로). */
+    fun themeMode(): ThemeMode = ThemeMode.from(prefs.getString(KEY_THEME, null))
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+    }
+
     fun scrapeOptions(): ScrapeOptions = ScrapeOptions(
         followSearchLinks = followLinks(),
         maxSearchLinks = maxSearchLinks(),
@@ -39,5 +65,7 @@ class SettingsStore(context: Context) {
         private const val PREFS = "jini_scraper_settings"
         private const val KEY_MAX_LINKS = "max_search_links"
         private const val KEY_FOLLOW_LINKS = "follow_search_links"
+        private const val KEY_EXTERNAL_NETWORK = "external_network_allowed"
+        private const val KEY_THEME = "theme_mode"
     }
 }

@@ -22,8 +22,6 @@ data class ScrapeRequest(
     val targetCount: Int = 0,
     /** 수집할 종류 — 전체 / 다운로드만 / 동영상만 / 뉴스만. */
     val collectKind: ResultKind = ResultKind.ALL,
-    /** 네이버 검색에서 뉴스 탭을 쓸지. */
-    val naverNews: Boolean = true,
     /** 탐색 깊이(1 = 현재 페이지만, 5까지). */
     val maxDepth: Int = 2,
     val manualVerified: Boolean = false,

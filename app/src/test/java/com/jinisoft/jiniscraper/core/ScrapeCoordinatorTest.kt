@@ -648,7 +648,6 @@ class ScrapeCoordinatorTest {
                 followSearchLinks = false,
                 maxDepth = 1,
                 collectKind = ResultKind.NEWS,
-                naverNews = true,
             ),
             onProgress = { },
         )

@@ -297,9 +297,9 @@ class ScrapeCoordinator(
         TargetKind.NAVER -> {
             val groups = KeywordMatcher.groupsRaw(request.keyword)
             if (groups.isEmpty()) {
-                listOf(NaverSearch.buildUrl(request.keyword, request.naverNews))
+                listOf(NaverSearch.buildUrl(request.keyword))
             } else {
-                groups.map { NaverSearch.buildUrl(it.joinToString(" "), request.naverNews) }.distinct()
+                groups.map { NaverSearch.buildUrl(it.joinToString(" ")) }.distinct()
             }
         }
     }
@@ -367,7 +367,7 @@ class ScrapeCoordinator(
 
     private fun labelOf(request: ScrapeRequest, target: String): String = when (request.targetKind) {
         TargetKind.GOOGLE -> GoogleSearch.label(request.keyword)
-        TargetKind.NAVER -> NaverSearch.label(request.keyword, request.naverNews)
+        TargetKind.NAVER -> NaverSearch.label(request.keyword)
         TargetKind.URL -> UrlTools.host(target).ifBlank { target }
     }
 
@@ -478,10 +478,10 @@ class ScrapeCoordinator(
     ): PageContent = when (request.mode) {
         ProcessMode.DYNAMIC -> dynamicOrThrow(url)
         ProcessMode.STATIC -> source.staticFetch(url)
-        ProcessMode.AUTO -> autoFetch(url, preferDynamic)
+        ProcessMode.AUTO -> autoFetch(url, request, preferDynamic)
     }
 
-    private suspend fun autoFetch(url: String, preferDynamic: Boolean): PageContent {
+    private suspend fun autoFetch(url: String, request: ScrapeRequest, preferDynamic: Boolean): PageContent {
         // 수동 확인을 마친 뒤에는 그 WebView 의 쿠키로 바로 이어서 받습니다.
         if (preferDynamic && source.hasDynamic) {
             val dynamic = quietDynamic(url)
@@ -504,7 +504,10 @@ class ScrapeCoordinator(
         val blocked = PageHeuristics.blockReason(static)
         val linkCount = static.linksOrParse().size
         val needsRendering = PageHeuristics.isLikelyScriptRendered(static, linkCount)
-        if ((blocked != null || needsRendering) && source.hasDynamic) {
+        // 구글·네이버 검색은 정적 HTML 에 결과 링크가 거의 없습니다(JS 챌린지·리다이렉트).
+        // 그대로 읽으면 0건이 되므로 WebView 로 실제 결과가 그려질 때까지 기다립니다.
+        val searchNeedsRendering = SearchWaitSpec.needsRendering(static, url)
+        if ((blocked != null || needsRendering || searchNeedsRendering) && source.hasDynamic) {
             val dynamic = quietDynamic(url)
             if (dynamic != null) return dynamic
         }

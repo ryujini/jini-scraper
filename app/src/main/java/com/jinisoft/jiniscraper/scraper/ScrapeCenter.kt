@@ -5,6 +5,7 @@ import com.jinisoft.jiniscraper.core.ScrapeOptions
 import com.jinisoft.jiniscraper.core.ScrapeOutcome
 import com.jinisoft.jiniscraper.core.ScrapeRequest
 import com.jinisoft.jiniscraper.core.ScrapeResume
+import com.jinisoft.jiniscraper.core.ScrapeResult
 import com.jinisoft.jiniscraper.core.SearchLink
 import com.jinisoft.jiniscraper.net.OkHttpStaticSource
 import com.jinisoft.jiniscraper.web.WebViewDynamicSource
@@ -40,6 +41,8 @@ object ScrapeCenter {
     private var staticSource: OkHttpStaticSource? = null
     private var dynamicSource: WebViewDynamicSource? = null
     private var onRunStarted: (() -> Unit)? = null
+    private var onResultSaved: ((ScrapeResult) -> Unit)? = null
+    private var onResultCleared: (() -> Unit)? = null
     private var options: ScrapeOptions = ScrapeOptions()
 
     fun install(
@@ -47,11 +50,21 @@ object ScrapeCenter {
         dynamic: WebViewDynamicSource?,
         scrapeOptions: ScrapeOptions = ScrapeOptions(),
         onRunStarted: (() -> Unit)? = null,
+        onResultSaved: ((ScrapeResult) -> Unit)? = null,
+        onResultCleared: (() -> Unit)? = null,
     ) {
         staticSource = static
         dynamicSource = dynamic
         options = scrapeOptions
         this.onRunStarted = onRunStarted
+        this.onResultSaved = onResultSaved
+        this.onResultCleared = onResultCleared
+    }
+
+    /** 앱을 다시 열었을 때 지난번 결과를 화면에 올려 둡니다(기기 안 저장본). */
+    fun restoreSaved(result: ScrapeResult?) {
+        if (result == null || state.value.isActive) return
+        publish(machine.restore(ScrapeState(phase = ScrapePhase.DONE, result = result)))
     }
 
     fun updateOptions(newOptions: ScrapeOptions) {
@@ -88,11 +101,17 @@ object ScrapeCenter {
                 )
                 if (id != runId) return@launch
                 when (outcome) {
-                    is ScrapeOutcome.Success -> publish(machine.succeed(outcome.result))
+                    is ScrapeOutcome.Success -> {
+                        publish(machine.succeed(outcome.result))
+                        onResultSaved?.invoke(outcome.result)
+                    }
                     is ScrapeOutcome.NeedsManualCheck -> publish(
                         machine.needsManual(outcome.url, outcome.reason, outcome.resume),
                     )
-                    is ScrapeOutcome.Failed -> publish(machine.fail(outcome.message))
+                    is ScrapeOutcome.Failed -> {
+                        publish(machine.fail(outcome.message))
+                        persistPartial()
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 if (id == runId) publish(machine.stop())
@@ -150,6 +169,7 @@ object ScrapeCenter {
         job = null
         resume = null
         publish(machine.stop())
+        persistPartial()
         dynamicSource?.stopLoading()
     }
 
@@ -157,6 +177,7 @@ object ScrapeCenter {
         if (state.value.isActive) return
         resume = null
         publish(machine.clear())
+        onResultCleared?.invoke()
     }
 
     fun fail(message: String) {
@@ -165,6 +186,14 @@ object ScrapeCenter {
         job?.cancel()
         job = null
         publish(machine.fail(message))
+        persistPartial()
+    }
+
+    /** 중지·실패로 끝나도 지금까지 모은 결과를 기기에 남깁니다. */
+    private fun persistPartial() {
+        val current = state.value
+        val result = current.result ?: current.partialResult ?: return
+        onResultSaved?.invoke(result)
     }
 
     private fun publish(newState: ScrapeState) {

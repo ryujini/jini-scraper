@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -64,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -82,6 +82,8 @@ import com.jinisoft.jiniscraper.core.ScrapeRequest
 import com.jinisoft.jiniscraper.core.ScrapeResult
 import com.jinisoft.jiniscraper.core.SearchLink
 import com.jinisoft.jiniscraper.core.TargetKind
+import com.jinisoft.jiniscraper.data.ExternalNetwork
+import com.jinisoft.jiniscraper.data.UrlHistoryStore
 import com.jinisoft.jiniscraper.scraper.ScrapePhase
 import com.jinisoft.jiniscraper.scraper.ScrapeState
 import com.jinisoft.jiniscraper.ui.theme.JiniColors
@@ -90,6 +92,7 @@ import com.jinisoft.jiniscraper.ui.theme.JiniColors
 fun MainScreen(
     state: ScrapeState,
     scrapeOptions: ScrapeOptions,
+    externalNetworkAllowed: Boolean,
     onStart: (ScrapeRequest) -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
@@ -98,7 +101,9 @@ fun MainScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val focus = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
+    val urlHistoryStore = remember { UrlHistoryStore(context) }
 
     var targetKind by rememberSaveable { mutableStateOf(TargetKind.GOOGLE) }
     var keyword by rememberSaveable { mutableStateOf("") }
@@ -109,9 +114,9 @@ fun MainScreen(
     var collectKind by rememberSaveable { mutableStateOf(ResultKind.ALL) }
     var targetText by rememberSaveable { mutableStateOf("20") }
     var depth by rememberSaveable { mutableStateOf(2) }
-    var naverNews by rememberSaveable { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var resultKind by rememberSaveable { mutableStateOf(ResultKind.ALL) }
+    var urlHistory by remember { mutableStateOf(urlHistoryStore.list()) }
 
     val busy = state.isActive
     val result = state.result ?: state.partialResult
@@ -132,6 +137,10 @@ fun MainScreen(
     }
 
     fun startNow() {
+        if (!ExternalNetwork.isAllowed()) {
+            error = ExternalNetwork.BLOCKED_MESSAGE
+            return
+        }
         val problem = when {
             (targetKind == TargetKind.GOOGLE || targetKind == TargetKind.NAVER) && keyword.isBlank() ->
                 "검색할 키워드를 넣어 주세요"
@@ -145,6 +154,10 @@ fun MainScreen(
         }
         error = null
         resultKind = collectKind
+        if (targetKind == TargetKind.URL) {
+            // 직접 입력해 조회한 주소는 주소 콤보에 남겨 둡니다.
+            urlHistory = urlHistoryStore.add(url.trim())
+        }
         onStart(
             ScrapeRequest(
                 targetKind = targetKind,
@@ -156,7 +169,6 @@ fun MainScreen(
                 targetCount = targetText.trim().toIntOrNull() ?: 0,
                 collectKind = collectKind,
                 maxDepth = depth,
-                naverNews = naverNews,
             ),
         )
     }
@@ -184,10 +196,57 @@ fun MainScreen(
                 )
             }
 
+            if (!externalNetworkAllowed) {
+                item {
+                    SectionCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Info, contentDescription = null, tint = JiniColors.Amber)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = ExternalNetwork.BLOCKED_MESSAGE,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = JiniColors.Amber,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "설정에서 '외부 인터넷 연결 허용'을 켜면 검색·다운로드·업데이트를 다시 쓸 수 있습니다. " +
+                                "저장된 결과 보기, 테마 변경, 주소 목록 관리는 지금도 그대로 됩니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = JiniColors.Muted,
+                        )
+                    }
+                }
+            }
+
             item { TargetCard(targetKind = targetKind, enabled = !busy, onSelect = { targetKind = it }) }
 
             item {
                 SectionCard(title = if (targetKind == TargetKind.URL) "주소와 키워드" else "검색 키워드") {
+                    if (targetKind == TargetKind.URL) {
+                        // 직접 URL 모드: 주소가 위, 키워드가 아래.
+                        UrlField(
+                            url = url,
+                            history = urlHistory,
+                            enabled = !busy,
+                            onUrlChange = { url = it },
+                            onPick = { picked ->
+                                url = picked
+                                error = null
+                            },
+                            onDelete = { target -> urlHistory = urlHistoryStore.remove(target) },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "게시판·검색 페이지 등 원하는 주소를 넣으면 그 안의 링크를 모읍니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = JiniColors.Muted,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("키워드(선택)", style = MaterialTheme.typography.labelMedium, color = JiniColors.Muted)
+                        Spacer(Modifier.height(6.dp))
+                    }
+
                     OutlinedTextField(
                         value = keyword,
                         onValueChange = { keyword = it },
@@ -195,11 +254,15 @@ fun MainScreen(
                         singleLine = true,
                         enabled = !busy,
                         placeholder = {
-                            Text("예: 에임드바이오 신약, 현대무벡스", color = JiniColors.Muted)
+                            Text("예: 삼성전자", color = JiniColors.Muted)
                         },
                         supportingText = {
                             Text(
-                                text = "2개 이상: 공백=모두 포함(교집합), 쉼표(,)=하나라도 포함(합집합)",
+                                text = if (targetKind == TargetKind.URL) {
+                                    "비워도 되고, 넣으면 그 말이 들어간 링크만 남깁니다."
+                                } else {
+                                    "2개 이상: 공백=모두 포함(교집합), 쉼표(,)=하나라도 포함(합집합)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = JiniColors.Muted,
                             )
@@ -209,57 +272,12 @@ fun MainScreen(
                         },
                         shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { if (!busy) startNow() }),
+                        // 입력 중에는 아무것도 시작하지 않습니다. '스크랩 시작'을 눌러야만 돕니다.
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onSearch = { focus.clearFocus() },
+                        ),
                         colors = fieldColors(),
                     )
-                    if (targetKind == TargetKind.NAVER) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("뉴스 탭에서 검색", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "최신순 뉴스 기사 링크를 모읍니다.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = JiniColors.Muted,
-                                )
-                            }
-                            Switch(
-                                checked = naverNews,
-                                onCheckedChange = { naverNews = it },
-                                enabled = !busy,
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF00251F),
-                                    checkedTrackColor = JiniColors.Mint,
-                                    uncheckedThumbColor = JiniColors.Muted,
-                                    uncheckedTrackColor = JiniColors.SurfaceHigh,
-                                ),
-                            )
-                        }
-                    }
-                    if (targetKind == TargetKind.URL) {
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = url,
-                            onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            enabled = !busy,
-                            placeholder = {
-                                Text("https://example.com/board/list", color = JiniColors.Muted)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { if (!busy) startNow() }),
-                            colors = fieldColors(),
-                        )
-                        Text(
-                            text = "게시판·검색 페이지 등 원하는 주소를 넣으면 그 안의 링크를 모읍니다. " +
-                                "키워드는 비워도 되고, 넣으면 그 말이 들어간 링크만 남깁니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = JiniColors.Muted,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
                 }
             }
 
@@ -363,7 +381,7 @@ fun MainScreen(
                             onCheckedChange = { followLinks = it },
                             enabled = !busy,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF00251F),
+                                checkedThumbColor = JiniColors.OnMint,
                                 checkedTrackColor = JiniColors.Mint,
                                 uncheckedThumbColor = JiniColors.Muted,
                                 uncheckedTrackColor = JiniColors.SurfaceHigh,
@@ -411,7 +429,7 @@ fun MainScreen(
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = JiniColors.Mint,
-                            contentColor = Color(0xFF00251F),
+                            contentColor = JiniColors.OnMint,
                         ),
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -459,7 +477,7 @@ fun MainScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text("다시 시작")
                             }
-                            if (state.result != null) {
+                            if (state.result != null || state.partialResult != null) {
                                 TextButton(onClick = onClear) { Text("결과 지우기") }
                             }
                         }
@@ -483,6 +501,7 @@ fun MainScreen(
                                 context.startActivity(Intent.createChooser(share, "스크랩 결과 공유"))
                             }
                         },
+                        onClear = onClear,
                     )
                 }
 
@@ -511,11 +530,96 @@ fun MainScreen(
 
             item {
                 Text(
+                    text = "해당 검색 결과는 서버에 저장하지 않습니다. 결과는 이 기기 안에만 남습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JiniColors.Muted,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
                     text = "범용 스크래핑 도구입니다. 저작권과 사이트 이용 규칙을 지켜 사용해 주세요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = JiniColors.Muted.copy(alpha = 0.75f),
-                    modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
+                    modifier = Modifier.padding(top = 6.dp, bottom = 24.dp),
                 )
+            }
+        }
+    }
+}
+
+/** 직접 입력한 주소 칸 — 최근 주소 콤보와 지우기 버튼을 함께 둡니다. */
+@Composable
+private fun UrlField(
+    url: String,
+    history: List<String>,
+    enabled: Boolean,
+    onUrlChange: (String) -> Unit,
+    onPick: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Box {
+        OutlinedTextField(
+            value = url,
+            onValueChange = onUrlChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            enabled = enabled,
+            placeholder = {
+                Text("https://example.com/board/list", color = JiniColors.Muted)
+            },
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                onDone = { focus.clearFocus() },
+            ),
+            trailingIcon = {
+                IconButton(
+                    onClick = { if (enabled) expanded = true },
+                    enabled = enabled,
+                ) {
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = "최근 주소 보기",
+                        tint = JiniColors.Mint,
+                    )
+                }
+            },
+            colors = fieldColors(),
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (history.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text("저장된 주소가 없습니다", color = JiniColors.Muted) },
+                    onClick = { expanded = false },
+                )
+            } else {
+                history.forEach { item ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = item,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = JiniColors.OnDark,
+                            )
+                        },
+                        onClick = {
+                            onPick(item)
+                            expanded = false
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { onDelete(item) }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "주소 삭제",
+                                    tint = JiniColors.Danger,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -529,11 +633,7 @@ private fun TargetCard(targetKind: TargetKind, enabled: Boolean, onSelect: (Targ
         color = Color.Transparent,
     ) {
         Box(
-            modifier = Modifier.background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF0F2B32), Color(0xFF12202E), Color(0xFF0B1620)),
-                ),
-            ),
+            modifier = Modifier.background(Brush.linearGradient(JiniColors.BrandGradient)),
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
@@ -556,7 +656,7 @@ private fun TargetCard(targetKind: TargetKind, enabled: Boolean, onSelect: (Targ
                 Text(
                     text = when (targetKind) {
                         TargetKind.GOOGLE -> "키워드로 구글 검색 결과를 모으고, 그 안의 링크를 찾습니다."
-                        TargetKind.NAVER -> "키워드로 네이버 검색(뉴스 탭 포함) 결과와 기사 링크를 모읍니다."
+                        TargetKind.NAVER -> "키워드로 네이버 뉴스 검색 결과와 기사 링크를 모읍니다."
                         TargetKind.URL -> "게시판·자료실 등 원하는 페이지의 링크를 모읍니다."
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -637,6 +737,7 @@ private fun ResultSummary(
     onSelectKind: (ResultKind) -> Unit,
     onCopyAll: () -> Unit,
     onShare: () -> Unit,
+    onClear: () -> Unit,
 ) {
     SectionCard(title = "결과") {
         Text(result.targetLabel, style = MaterialTheme.typography.titleMedium)
@@ -647,9 +748,9 @@ private fun ResultSummary(
             }
             InfoChip("검색 링크 ${result.links.size}")
             InfoChip("다운로드 ${result.downloadCount}", color = JiniColors.Amber)
-            InfoChip("동영상 ${result.videoCount}", color = Color(0xFF8FA9FF))
-            InfoChip("뉴스 ${result.newsCount}", color = Color(0xFF9BE38B))
-            InfoChip("사진 ${result.imageCount}", color = Color(0xFFFF9AC4))
+            InfoChip("동영상 ${result.videoCount}", color = JiniColors.Video)
+            InfoChip("뉴스 ${result.newsCount}", color = JiniColors.News)
+            InfoChip("사진 ${result.imageCount}", color = JiniColors.Image)
             if (result.adSkipped > 0) {
                 InfoChip("광고 ${result.adSkipped} 제외", color = JiniColors.Muted)
             }
@@ -669,7 +770,7 @@ private fun ResultSummary(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = JiniColors.Mint,
-                    contentColor = Color(0xFF00251F),
+                    contentColor = JiniColors.OnMint,
                 ),
             ) {
                 Text("전체 링크 복사")
@@ -678,6 +779,11 @@ private fun ResultSummary(
                 Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("텍스트 공유")
+            }
+            if (!live) {
+                TextButton(onClick = onClear) {
+                    Text("결과 지우기", color = JiniColors.Muted)
+                }
             }
         }
     }
@@ -782,15 +888,15 @@ private fun SearchLinkCard(
             }
             if (link.videos.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
-                InfoChip("동영상 ${link.videos.size}", color = Color(0xFF8FA9FF))
+                InfoChip("동영상 ${link.videos.size}", color = JiniColors.Video)
             }
             if (link.news.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
-                InfoChip("뉴스 ${link.news.size}", color = Color(0xFF9BE38B))
+                InfoChip("뉴스 ${link.news.size}", color = JiniColors.News)
             }
             if (link.images.isNotEmpty()) {
                 Spacer(Modifier.width(4.dp))
-                InfoChip("사진 ${link.images.size}", color = Color(0xFFFF9AC4))
+                InfoChip("사진 ${link.images.size}", color = JiniColors.Image)
             }
         }
         link.links.forEach { item ->
@@ -819,9 +925,9 @@ private fun LinkRow(item: DownloadLink, onCopy: (String) -> Unit, onOpen: (Strin
         else -> "파일"
     }
     val tagColor = when {
-        isVideo -> Color(0xFF8FA9FF)
-        isNews -> Color(0xFF9BE38B)
-        isImage -> Color(0xFFFF9AC4)
+        isVideo -> JiniColors.Video
+        isNews -> JiniColors.News
+        isImage -> JiniColors.Image
         else -> JiniColors.Amber
     }
     Column(

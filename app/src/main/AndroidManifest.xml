@@ -45,6 +45,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 앱이 시작될 때 새 버전을 조용히 확인하고 미리 받아 두는 서비스 -->
+        <service
+            android:name=".update.UpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

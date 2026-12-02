@@ -42,8 +42,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jinisoft.jiniscraper.BuildConfig
+import com.jinisoft.jiniscraper.data.ExternalNetwork
 import com.jinisoft.jiniscraper.data.ScrapeSettingsSpec
 import com.jinisoft.jiniscraper.data.SettingsStore
+import com.jinisoft.jiniscraper.data.ThemeMode
 import com.jinisoft.jiniscraper.scraper.ScrapeCenter
 import com.jinisoft.jiniscraper.ui.theme.JiniColors
 import com.jinisoft.jiniscraper.update.InstallOutcome
@@ -53,7 +55,13 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(
+    themeMode: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
+    externalNetworkAllowed: Boolean,
+    onExternalNetworkChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember { UpdateManager(context) }
@@ -98,6 +106,65 @@ fun SettingsScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = JiniColors.Muted,
                 )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "해당 검색 결과는 서버에 저장하지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JiniColors.Mint,
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "화면 테마") {
+                SegmentedRow(
+                    options = listOf(
+                        ThemeMode.LIGHT to "기본(라이트)",
+                        ThemeMode.DARK to "다크",
+                    ),
+                    selected = themeMode,
+                    onSelect = onThemeChange,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "고르는 즉시 화면에 반영되고 기기에 저장됩니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JiniColors.Muted,
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "외부 인터넷 연결") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("외부 인터넷 연결 허용", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "끄면 스크랩·검색·업데이트 확인을 비롯한 모든 바깥 연결을 막습니다. " +
+                                "저장된 결과 보기, 테마 변경, 주소 목록 관리는 그대로 됩니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = JiniColors.Muted,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = externalNetworkAllowed,
+                        onCheckedChange = onExternalNetworkChange,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedThumbColor = JiniColors.OnMint,
+                            checkedTrackColor = JiniColors.Mint,
+                            uncheckedThumbColor = JiniColors.Muted,
+                            uncheckedTrackColor = JiniColors.SurfaceHigh,
+                        ),
+                    )
+                }
+                if (!externalNetworkAllowed) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = ExternalNetwork.BLOCKED_MESSAGE,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = JiniColors.Amber,
+                    )
+                }
             }
         }
 
@@ -160,7 +227,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = JiniColors.Amber,
-                                            contentColor = Color(0xFF2B1800),
+                                            contentColor = JiniColors.OnAmber,
                                         ),
                                     ) {
                                         Text("지금 설치")
@@ -181,6 +248,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                                     downloadedFile = manager.download(release) { done, total ->
                                                         if (total > 0) downloadProgress = done.toFloat() / total
                                                     }
+                                                    UpdateManager.rememberReady(context, release.versionName)
                                                     note = "다운로드가 끝났습니다. '지금 설치'를 눌러 주세요."
                                                 } catch (e: Exception) {
                                                     note = "다운로드하지 못했습니다: " + (e.message ?: "알 수 없는 오류")
@@ -193,7 +261,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                         enabled = !downloading,
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = JiniColors.Mint,
-                                            contentColor = Color(0xFF00251F),
+                                            contentColor = JiniColors.OnMint,
                                         ),
                                     ) {
                                         Text("새 버전 내려받기")
@@ -316,7 +384,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             ScrapeCenter.updateOptions(store.scrapeOptions())
                         },
                         colors = androidx.compose.material3.SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF00251F),
+                            checkedThumbColor = JiniColors.OnMint,
                             checkedTrackColor = JiniColors.Mint,
                             uncheckedThumbColor = JiniColors.Muted,
                             uncheckedTrackColor = JiniColors.SurfaceHigh,

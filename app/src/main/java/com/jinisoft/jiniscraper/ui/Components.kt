@@ -87,7 +87,7 @@ fun <T> SegmentedRow(
                     text = label,
                     style = MaterialTheme.typography.labelLarge,
                     fontSize = 13.sp,
-                    color = if (isSelected) Color(0xFF00251F) else JiniColors.Muted,
+                    color = if (isSelected) JiniColors.OnMint else JiniColors.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -98,17 +98,18 @@ fun <T> SegmentedRow(
 
 /** 작은 정보 배지(개수·상태). */
 @Composable
-fun InfoChip(text: String, color: Color = JiniColors.Mint, modifier: Modifier = Modifier) {
+fun InfoChip(text: String, color: Color? = null, modifier: Modifier = Modifier) {
+    val tint = color ?: JiniColors.Mint
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.12f))
+            .background(tint.copy(alpha = 0.12f))
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
-            color = color,
+            color = tint,
             fontWeight = FontWeight.SemiBold,
         )
     }

@@ -3,6 +3,7 @@ package com.jinisoft.jiniscraper.net
 import com.jinisoft.jiniscraper.core.HtmlLinkParser
 import com.jinisoft.jiniscraper.core.PageContent
 import com.jinisoft.jiniscraper.core.ScrapeException
+import com.jinisoft.jiniscraper.data.ExternalNetwork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
@@ -25,6 +26,8 @@ class OkHttpStaticSource(
 ) {
 
     suspend fun fetch(url: String): PageContent = withContext(Dispatchers.IO) {
+        // 설정에서 외부 인터넷을 끄면 정적 엔진도 아무 데도 접속하지 않습니다.
+        if (!ExternalNetwork.isAllowed()) throw ScrapeException(ExternalNetwork.BLOCKED_MESSAGE)
         var lastError: IOException? = null
         repeat(2) { attempt ->
             try {
