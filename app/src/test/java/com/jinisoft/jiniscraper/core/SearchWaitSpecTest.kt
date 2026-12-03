@@ -30,6 +30,12 @@ class SearchWaitSpecTest {
         assertTrue(SearchWaitSpec.isChallenge("https://www.google.com/sorry/index?continue=x", ""))
         assertTrue(SearchWaitSpec.isChallenge("https://consent.google.com/ml?continue=x", ""))
         assertTrue(SearchWaitSpec.isChallenge("https://www.google.com/search?q=a", "Our systems have detected unusual traffic"))
+        assertTrue(
+            SearchWaitSpec.isChallenge(
+                "https://m.search.naver.com/search.naver?where=m_news&query=%EC%9C%A4%EB%93%9C%EB%A1%9C%EC%A0%80",
+                "검색 서비스 이용이 제한되었습니다\n잠시 후 다시 시도해 주세요.",
+            ),
+        )
         assertFalse(SearchWaitSpec.isChallenge("https://www.google.com/search?q=a", "삼성전자 뉴스"))
 
         assertTrue(SearchWaitSpec.saysNoResults("<div>일치하는 검색결과가 없습니다</div>"))
@@ -93,15 +99,18 @@ class SearchWaitSpecTest {
     }
 
     @Test
-    fun `네이버 검색은 네이버 자체 링크를 결과로 세지 않는다`() {
-        val searchUrl = "https://search.naver.com/search.naver?query=에임드바이오"
+    fun `네이버 검색은 검색 화면 링크를 빼고 기사 링크는 결과로 센다`() {
+        val searchUrl = NaverSearch.buildUrl("에임드바이오")
         val links = listOf(
             RawLink("https://search.naver.com/search.naver?where=news", "뉴스"),
             RawLink("https://nid.naver.com/nidlogin", "로그인"),
-            RawLink("https://n.news.naver.com/mnews/article/001/0012345678", "기사"),
-            RawLink("https://www.hankyung.com/article/2026120212345", "기사2"),
+            RawLink("https://help.naver.com/alias/news/news_43.naver", "도움말"),
+            RawLink("https://n.news.naver.com/mnews/article/001/0012345678", "네이버 뉴스 기사"),
+            RawLink("https://news.naver.com/main/read.naver?oid=001", "네이버 뉴스"),
+            RawLink("https://www.hankyung.com/article/2026120212345", "한경 기사"),
         )
-        assertEquals(1, SearchWaitSpec.countResultLinks(links, searchUrl))
+        // 네이버 '검색 화면' 링크는 빠지고, n.news.naver.com·news.naver.com·언론사 기사는 모두 결과입니다.
+        assertEquals(3, SearchWaitSpec.countResultLinks(links, searchUrl))
     }
 
     @Test

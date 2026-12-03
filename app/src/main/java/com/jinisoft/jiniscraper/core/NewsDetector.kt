@@ -104,7 +104,7 @@ object NewsDetector {
         val path = uri.path.orEmpty()
         val lower = path.lowercase(Locale.ROOT)
         val query = uri.rawQuery.orEmpty().lowercase(Locale.ROOT)
-        val onNewsHost = NEWS_HOSTS.any { host == it || host.endsWith(".$it") }
+        val onNewsHost = isNewsHost(host)
 
         if (onNewsHost) {
             if (ARTICLE_PATH_MARKERS.any { lower.contains(it) }) return true
@@ -125,6 +125,17 @@ object NewsDetector {
     }
 
     fun isNewsLink(link: RawLink): Boolean = isNewsUrl(link.url) || isNewsUrl(UrlTools.unwrap(link.url))
+
+    /**
+     * 기사 서비스를 운영하는 언론사·포털 호스트인지(예: `n.news.naver.com`).
+     *
+     * 네이버 검색 결과에서 기사 링크를 "네이버 주소라서" 빼지 않도록 호스트 판별을 따로 둡니다.
+     */
+    fun isNewsHost(host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT)
+        if (h.isEmpty()) return false
+        return NEWS_HOSTS.any { h == it || h.endsWith(".$it") }
+    }
 
     fun extract(links: List<RawLink>, fromUrl: String, limit: Int = Int.MAX_VALUE): List<DownloadLink> {
         if (limit <= 0) return emptyList()

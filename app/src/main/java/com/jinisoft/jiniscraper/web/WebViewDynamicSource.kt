@@ -12,9 +12,12 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.jinisoft.jiniscraper.core.DynamicPageParser
+import com.jinisoft.jiniscraper.core.FetchProgress
+import com.jinisoft.jiniscraper.core.FetchStage
 import com.jinisoft.jiniscraper.core.MoreAction
 import com.jinisoft.jiniscraper.core.MoreButtonPolicy
 import com.jinisoft.jiniscraper.core.PageContent
+import com.jinisoft.jiniscraper.core.PageHeuristics
 import com.jinisoft.jiniscraper.core.PageSample
 import com.jinisoft.jiniscraper.core.PageStability
 import com.jinisoft.jiniscraper.core.RawLink
@@ -51,6 +54,9 @@ class WebViewDynamicSource(private val context: Context) {
     private var webView: WebView? = null
     private var mainFrameStatus: Int = 200
     private var interactive = false
+
+    /** 로딩 중 구글 sorry·동의 화면으로 넘어갔을 때 그 주소(기다리지 않고 바로 알리기 위함). */
+    private var earlyChallengeUrl: String? = null
 
     val available: Boolean get() = webView != null
 
@@ -103,8 +109,18 @@ class WebViewDynamicSource(private val context: Context) {
         withMain { webView?.loadUrl(url) }
     }
 
-    /** 사용자가 확인을 마쳤는지와 무관하게, 현재 WebView 쿠키로 다시 받습니다. */
-    suspend fun fetch(url: String, timeoutMs: Long = 45_000L): PageContent = withContext(Dispatchers.Main) {
+    /**
+     * 사용자가 확인을 마침과 무관하게, 현재 WebView 쿠키로 다시 받습니다.
+     *
+     * [targetLinks] 가 0 보다 크면 그만큼 찾았을 때 검색 '더보기'를 그만둡니다.
+     * [onProgress] 로 지금 단계와 찾은 링크 수를 실시간으로 알립니다.
+     */
+    suspend fun fetch(
+        url: String,
+        timeoutMs: Long = ScrapeLimits.MAX_LOAD_WAIT_MS,
+        targetLinks: Int = 0,
+        onProgress: ((FetchProgress) -> Unit)? = null,
+    ): PageContent = withContext(Dispatchers.Main) {
         if (!ExternalNetwork.isAllowed()) throw ScrapeException(ExternalNetwork.BLOCKED_MESSAGE)
         val view = webView ?: throw ScrapeException(
             "동적(WebView) 처리를 이 기기에서 쓸수 없습니다. 정적 처리로 바꿔 보세요.",
@@ -113,7 +129,12 @@ class WebViewDynamicSource(private val context: Context) {
         var attempt = 0
         var page: PageContent? = null
         while (page == null) {
+            onProgress?.invoke(FetchProgress(FetchStage.LOADING))
             loadAndWait(view, url, timeoutMs)
+            // 구글 /sorry/·동의 화면은 정해진 시간을 다 기다리지 않고 바로 사람 확인으로 넘깁니다.
+            earlyChallengeUrl?.let { blockedUrl ->
+                return@withContext PageContent(finalUrl = blockedUrl, textSample = "", statusCode = 200)
+            }
             delay(SETTLE_DELAY_MS)
 
             var probe = readProbe(view)
@@ -121,15 +142,16 @@ class WebViewDynamicSource(private val context: Context) {
                 SearchWaitSpec.isSearchResultsPage(probe?.url ?: url)
             val published = if (searchPage) {
                 // 검색 결과: 실제 결과가 그려질 때까지 기다리고, 더보기·다음으로 결과를 늘립니다.
-                waitForResults(view)
+                waitForResults(view, onProgress = onProgress)
                 val accumulated = LinkedHashMap<String, RawLink>()
                 var meta = collectPage(view, accumulated)
-                expandSearchResults(view, accumulated)
+                expandSearchResults(view, accumulated, targetLinks, onProgress)
                 meta = collectPage(view, accumulated)
+                onProgress?.invoke(FetchProgress(FetchStage.RENDERING, accumulated.size))
                 meta.copy(statusCode = mainFrameStatus)
             } else {
                 // 일반 페이지: 문서·DOM·사진·지연 로딩 콘텐츠가 안정될 때까지 기다립니다.
-                stabilizePage(view, ScrapeLimits.MAX_PAGE_WAIT_MS)
+                stabilizePage(view, ScrapeLimits.MAX_PAGE_WAIT_MS, onProgress)
                 collectPage(view, null).copy(statusCode = mainFrameStatus)
             }
 
@@ -146,7 +168,7 @@ class WebViewDynamicSource(private val context: Context) {
 
             // 한 번 더: 쿠키가 막 자리 잡았거나 로딩이 실패한 경우 새로 열어 한 번만 재시도합니다.
             val loadFailed = mainFrameStatus == 0
-            if (attempt == 0 && (stillEmptySearch || loadFailed)) {
+            if (attempt == 0 && (stillEmptySearch || loadFailed) && !blocked) {
                 attempt++
                 delay(RETRY_DELAY_MS)
                 continue
@@ -175,7 +197,26 @@ class WebViewDynamicSource(private val context: Context) {
     private suspend fun loadAndWait(view: WebView, url: String, timeoutMs: Long) {
         val gate = CompletableDeferred<Unit>()
         mainFrameStatus = 200
+        earlyChallengeUrl = null
         view.webViewClient = object : WebViewClient() {
+            /** 로딩 중 주소가 구글 sorry·동의 화면으로 바뀌면 기다리지 않고 바로 알립니다. */
+            private fun watchChallenge(target: String?) {
+                val value = target ?: return
+                if (earlyChallengeUrl != null) return
+                if (!PageHeuristics.isChallengeUrl(value)) return
+                earlyChallengeUrl = value
+                if (!gate.isCompleted) gate.complete(Unit)
+                view.stopLoading()
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                watchChallenge(url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                watchChallenge(url)
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 if (!gate.isCompleted) gate.complete(Unit)
             }
@@ -215,15 +256,23 @@ class WebViewDynamicSource(private val context: Context) {
     // 일반 페이지 안정화 — readyState·DOM·사진·지연 로딩 스크롤
     // ------------------------------------------------------------------
 
-    private suspend fun stabilizePage(view: WebView, maxWaitMs: Long) {
+    private suspend fun stabilizePage(
+        view: WebView,
+        maxWaitMs: Long,
+        onProgress: ((FetchProgress) -> Unit)? = null,
+    ) {
         val deadline = SystemClock.uptimeMillis() + maxWaitMs
         var previous: PageSample? = null
         var same = 0
         var scrolls = 0
         var lastScrollAt = 0L
+        var polls = 0
         while (SystemClock.uptimeMillis() < deadline) {
             delay(POLL_MS)
             val sample = readSample(view) ?: continue
+            if (polls++ % PROGRESS_EVERY_POLLS == 0) {
+                onProgress?.invoke(FetchProgress(FetchStage.SETTLING, sample.linkCount))
+            }
             if (previous != null && sample.fingerprint == previous.fingerprint) same++ else same = 0
             if (PageStability.isStable(previous, sample, same)) return
             previous = sample
@@ -242,10 +291,15 @@ class WebViewDynamicSource(private val context: Context) {
     /**
      * 검색 결과 화면에서 '더보기'·'다음'을 최대 [ScrapeLimits.MAX_SEARCH_MORE]번 누릅니다.
      *
-     * 누른 뒤 반드시 [accumulated] 의 링크 수가 늘었는지 확인하고, 두 번 연속 늘지 않으면
-     * 그만둡니다(단순 10회 클릭이 아닙니다). 더보기 버튼이 없으면 스크롤로 지연 로딩을 시도합니다.
+     * 누를 때마다 반드시 [accumulated] 의 링크 수가 늘었는지 확인하고, 두 번 연속 늘지 않으면
+     * 그만둡니다. 목표 건수([targetLinks])를 이미 채웠으면 더보기를 더 누르지 않습니다.
      */
-    private suspend fun expandSearchResults(view: WebView, accumulated: MutableMap<String, RawLink>) {
+    private suspend fun expandSearchResults(
+        view: WebView,
+        accumulated: MutableMap<String, RawLink>,
+        targetLinks: Int = 0,
+        onProgress: ((FetchProgress) -> Unit)? = null,
+    ) {
         val deadline = SystemClock.uptimeMillis() + ScrapeLimits.MAX_SEARCH_WAIT_MS
         var actions = 0
         var stalled = 0
@@ -253,6 +307,7 @@ class WebViewDynamicSource(private val context: Context) {
             stalled < ScrapeLimits.SCROLL_STALL_LIMIT &&
             SystemClock.uptimeMillis() < deadline
         ) {
+            if (targetLinks > 0 && accumulated.size >= targetLinks) return
             val probe = readProbe(view)
             if (probe?.blocked == true || probe?.noResults == true) return
             val before = accumulated.size
@@ -260,15 +315,35 @@ class WebViewDynamicSource(private val context: Context) {
             val clicked = clickMore(view)
             if (clicked.isNotBlank()) {
                 actions++
+                onProgress?.invoke(
+                    FetchProgress(
+                        stage = FetchStage.EXPANDING,
+                        foundLinks = before,
+                        round = actions,
+                        maxRounds = ScrapeLimits.MAX_SEARCH_MORE,
+                    ),
+                )
                 delay(MORE_CLICK_DELAY_MS)
-                waitForResults(view, ScrapeLimits.SEARCH_ACTION_WAIT_MS)
+                waitForResults(view, ScrapeLimits.SEARCH_ACTION_WAIT_MS, null)
             } else {
                 evaluateQuiet(view, SCROLL_SCRIPT)
                 delay(SCROLL_INTERVAL_MS)
             }
 
             collectPage(view, accumulated)
-            if (accumulated.size > before) stalled = 0 else stalled++
+            if (accumulated.size > before) {
+                stalled = 0
+                onProgress?.invoke(
+                    FetchProgress(
+                        stage = FetchStage.EXPANDING,
+                        foundLinks = accumulated.size,
+                        round = actions,
+                        maxRounds = ScrapeLimits.MAX_SEARCH_MORE,
+                    ),
+                )
+            } else {
+                stalled++
+            }
         }
     }
 
@@ -287,15 +362,23 @@ class WebViewDynamicSource(private val context: Context) {
      * 상단 메뉴·로그인·푸터가 아닌 '본문 결과 링크 수'가 충분해지고 화면이
      * 안정될 때까지 기다리며, 결과가 적으면 아래로 스크롤해 지연 로딩되는 결과까지 불러옵니다.
      */
-    private suspend fun waitForResults(view: WebView, maxWaitMs: Long = SEARCH_WAIT_MS) {
+    private suspend fun waitForResults(
+        view: WebView,
+        maxWaitMs: Long = SEARCH_WAIT_MS,
+        onProgress: ((FetchProgress) -> Unit)? = null,
+    ) {
         val deadline = SystemClock.uptimeMillis() + maxWaitMs
         var stable = 0
         var lastUrl = ""
         var lastResults = -1
         var lastScrollAt = 0L
+        var polls = 0
         while (SystemClock.uptimeMillis() < deadline) {
             delay(POLL_MS)
             val probe = readProbe(view) ?: continue
+            if (polls++ % PROGRESS_EVERY_POLLS == 0) {
+                onProgress?.invoke(FetchProgress(FetchStage.RENDERING, probe.results))
+            }
             if (probe.blocked || probe.noResults) return
 
             val ready = SearchWaitSpec.isResultsReady(
@@ -425,10 +508,13 @@ class WebViewDynamicSource(private val context: Context) {
     companion object {
         private const val SETTLE_DELAY_MS = 600L
         private const val POLL_MS = 350L
-        private const val SEARCH_WAIT_MS = 25_000L
+        private const val SEARCH_WAIT_MS = ScrapeLimits.MAX_SEARCH_WAIT_MS
         private const val RETRY_DELAY_MS = 1_200L
         private const val SCROLL_INTERVAL_MS = 900L
         private const val MORE_CLICK_DELAY_MS = 900L
+
+        /** 진행 문구를 몇 번 폴링마다 한 번씩 올릴지(350ms × 2 = 0.7초). */
+        private const val PROGRESS_EVERY_POLLS = 2
 
         /** 화면의 링크 수·본문 결과 수·준비 상태를 가볍게 확인하는 스크립트. */
         val PROBE_SCRIPT: String = """
@@ -783,6 +869,15 @@ class WebViewDynamicSource(private val context: Context) {
                 } catch (e) {}
 
                 // 검색 결과 카드의 설명·출처
+                function naverNav(h) {
+                  var nav = ['search.naver.com','m.search.naver.com','help.naver.com','accounts.naver.com',
+                    'nid.naver.com','mail.naver.com','keep.naver.com','mkt.naver.com','adcr.naver.com',
+                    'ad.naver.com','section.naver.com','finance.naver.com','sports.naver.com'];
+                  for (var n = 0; n < nav.length; n++) {
+                    if (h === nav[n] || h.slice(-(nav[n].length + 1)) === '.' + nav[n]) return true;
+                  }
+                  return false;
+                }
                 try {
                   var cards = document.querySelectorAll('div.g,div.MjjYud,li.b_algo,.bx,.total_wrap li,.news_area,.list_news li,div[data-hveid]');
                   for (var c = 0; c < cards.length && c < 80; c++) {
@@ -792,7 +887,8 @@ class WebViewDynamicSource(private val context: Context) {
                     var cu = abs(ca.getAttribute('href'));
                     if (!cu || !/^https?:/i.test(cu)) continue;
                     var host = hostOf(cu);
-                    if (/google\./.test(host) || host === 'search.naver.com' || host.slice(-10) === '.naver.com') continue;
+                    // 네이버 '검색 화면' 링크만 빼고, n.news.naver.com 같은 기사 링크는 남깁니다.
+                    if (/google\./.test(host) || naverNav(host)) continue;
                     var sn = card.querySelector('.VwiC3b,.IsZvec,.s3v9rd,.aCOpRe,.news_dsc,.dsc_txt,.api_txt_lines,p');
                     if (sn) {
                       var snt = clean(sn.textContent);

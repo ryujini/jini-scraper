@@ -11,8 +11,10 @@ class ScrapeLimitsTest {
     fun `사양서 기본 상한을 그대로 쓴다`() {
         assertEquals(5, ScrapeLimits.MAX_DEPTH)
         assertEquals(500, ScrapeLimits.MAX_URL_COUNT)
-        assertEquals(10, ScrapeLimits.MAX_SEARCH_MORE)
+        assertEquals(5, ScrapeLimits.MAX_SEARCH_MORE)
         assertEquals(20_000L, ScrapeLimits.MAX_PAGE_WAIT_MS)
+        assertEquals(20_000L, ScrapeLimits.MAX_LOAD_WAIT_MS)
+        assertEquals(25_000L, ScrapeLimits.MAX_SEARCH_WAIT_MS)
     }
 
     @Test

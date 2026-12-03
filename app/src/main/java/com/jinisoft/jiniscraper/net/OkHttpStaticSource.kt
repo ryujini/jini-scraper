@@ -5,6 +5,7 @@ import com.jinisoft.jiniscraper.core.FileTypes
 import com.jinisoft.jiniscraper.core.HtmlLinkParser
 import com.jinisoft.jiniscraper.core.PageContent
 import com.jinisoft.jiniscraper.core.PageContentExtractor
+import com.jinisoft.jiniscraper.core.PageHeuristics
 import com.jinisoft.jiniscraper.core.ScrapeException
 import com.jinisoft.jiniscraper.data.ExternalNetwork
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +44,7 @@ class OkHttpStaticSource(
         var lastError: IOException? = null
         repeat(2) { attempt ->
             try {
-                return@withContext request(url)
+                return@withContext retryNaverWithDesktop(url, request(url))
             } catch (e: IOException) {
                 lastError = e
                 if (attempt == 0) Thread.sleep(400)
@@ -51,6 +52,22 @@ class OkHttpStaticSource(
         }
         throw ScrapeException("페이지를 열지 못했습니다: " + (lastError?.message ?: "네트워크 오류"))
     }
+
+    /**
+     * 네이버 검색을 모바일 브라우저(User-Agent)로 요청하면 '검색 서비스 이용이 제한되었습니다'
+     * 차단 화면(HTTP 403)을 내려줄 때가 있습니다. 그때만 데스크톱 Chrome 으로 한 번 더 받아 보고,
+     * 실제 검색 결과가 있으면 그 페이지를 씁니다(같은 주소).
+     */
+    private fun retryNaverWithDesktop(url: String, page: PageContent): PageContent {
+        if (!isNaverSearchUrl(url)) return page
+        if (!PageHeuristics.isNaverDenied(page) && page.statusCode != 403) return page
+        val desktop = runCatching { request(url, DESKTOP_USER_AGENT) }.getOrNull() ?: return page
+        if (PageHeuristics.isNaverDenied(desktop) || desktop.statusCode >= 400) return page
+        return if (desktop.linksOrParse().isNotEmpty()) desktop else page
+    }
+
+    private fun isNaverSearchUrl(url: String): Boolean =
+        url.contains("naver.com") && url.contains("search.naver")
 
     /**
      * 확장자가 없는 다운로드 주소의 Content-Type 만 확인합니다.
@@ -87,10 +104,10 @@ class OkHttpStaticSource(
         }
     }
 
-    private fun request(url: String): PageContent {
+    private fun request(url: String, userAgent: String = USER_AGENT): PageContent {
         val builder = Request.Builder()
             .url(url)
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", userAgent)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
             .header("Cache-Control", "no-cache")
@@ -148,6 +165,11 @@ class OkHttpStaticSource(
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; SM-S918N) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+        /** 네이버 검색이 모바일 User-Agent 를 막을 때 한 번 써 보는 데스크톱 Chrome UA. */
+        const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

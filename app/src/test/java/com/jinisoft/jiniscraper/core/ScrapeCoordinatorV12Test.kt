@@ -94,7 +94,7 @@ class ScrapeCoordinatorV12Test {
     }
 
     @Test
-    fun `검색 결과 카드의 설명과 출처를 결과에 붙인다`() = runBlocking {
+    fun `검색 결과 카드의 설명과 출처를 다음 단계 대기 링크에 붙인다`() = runBlocking {
         val searchUrl = GoogleSearch.buildUrl("예산")
         val source = FakeSource(
             static = mapOf(
@@ -107,16 +107,19 @@ class ScrapeCoordinatorV12Test {
                 ),
             ),
         )
+        val partials = mutableListOf<ScrapeResult>()
 
-        val outcome = coordinator(source, follow = false).run(
+        coordinator(source, follow = true).run(
             request = ScrapeRequest(
                 TargetKind.GOOGLE, "", "예산",
-                mode = ProcessMode.STATIC, followSearchLinks = false, maxDepth = 1,
+                mode = ProcessMode.STATIC, followSearchLinks = true, maxDepth = 2,
             ),
             onProgress = { },
+            onPartial = { partials += it },
         )
 
-        val link = (outcome as ScrapeOutcome.Success).result.links.first { it.url == "https://example.com/news/1" }
+        // 검색 결과 페이지를 읽은 직후에는 결과 링크가 '대기' 상태로 보이며 문구가 함께 보입니다.
+        val link = partials.flatMap { it.links }.first { it.url == "https://example.com/news/1" }
         assertEquals("정부가 내년 예산을 확정했습니다.", link.snippet)
         assertEquals("example.com", link.source)
         assertEquals(searchUrl, link.parentUrl)
@@ -146,7 +149,8 @@ class ScrapeCoordinatorV12Test {
         val stats = (outcome as ScrapeOutcome.Success).result.stats
         assertEquals(1, stats.pagesVisited)
         assertEquals(1, stats.contentsCollected)
-        assertEquals(1, stats.linksFound)
+        // 파일 1개 + 1단계에서 '기타'로 남은 링크 1개
+        assertEquals(2, stats.linksFound)
         assertEquals(0, stats.failedPages)
         assertTrue(stats.summary().contains("방문 1곳"))
     }

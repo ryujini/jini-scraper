@@ -156,12 +156,14 @@ class ScrapeCoordinatorTest {
         )
 
         val result = (outcome as ScrapeOutcome.Success).result
-        assertEquals(2, result.links.size)
-        assertTrue(result.links.none { it.url.endsWith("/board/2") })
+        // 1단계: 페이지에서 찾은 링크가 '기타' 결과로 그대로 남습니다.
+        assertEquals(1, result.links.size)
+        assertEquals(2, result.otherCount)
+        assertTrue(result.links[0].others.none { it.url.endsWith("/board/2") })
     }
 
     @Test
-    fun `내부 들어가기를 끄면 검색 링크만 모은다`() = runBlocking {
+    fun `내부 들어가기를 끄면 현재 페이지 링크를 기타로 모은다`() = runBlocking {
         val source = FakeSource(
             static = mapOf(
                 "https://example.com/board" to PageContent(
@@ -184,7 +186,8 @@ class ScrapeCoordinatorTest {
         )
 
         val result = (outcome as ScrapeOutcome.Success).result
-        assertEquals(2, result.links.size)
+        assertEquals(1, result.links.size)
+        assertEquals(2, result.otherCount)
         assertEquals(0, result.downloadCount)
         assertEquals(1, source.staticCalls.size)
     }
@@ -361,7 +364,9 @@ class ScrapeCoordinatorTest {
         )
 
         val result = (outcome as ScrapeOutcome.Success).result
-        assertEquals(2, result.links.size)
+        // 1단계: 동적으로 읽어 온 링크가 '기타' 결과로 바로 잡힙니다.
+        assertEquals(1, result.links.size)
+        assertEquals(2, result.otherCount)
         assertTrue(source.dynamicCalls.contains(url))
     }
 
@@ -574,7 +579,7 @@ class ScrapeCoordinatorTest {
     }
 
     @Test
-    fun `깊이 1이면 현재 페이지 링크만 모으고 들어가지 않는다`() = runBlocking {
+    fun `깊이 1이면 현재 페이지 링크를 기타로 모으고 들어가지 않는다`() = runBlocking {
         val board = "https://example.com/board"
         val source = FakeSource(
             static = mapOf(
@@ -590,10 +595,177 @@ class ScrapeCoordinatorTest {
             onProgress = { },
         )
         val result = (outcome as ScrapeOutcome.Success).result
-        assertEquals(2, result.links.size)
+        // 루트 한狮에 링크 2개가 '기타'로 잡히고, 안쪽 페이지는 열지 않습니다.
+        assertEquals(1, result.links.size)
+        assertEquals(2, result.otherCount)
         assertEquals(0, result.downloadCount)
         assertEquals(1, source.staticCalls.size)
-        assertTrue(result.links.all { it.note?.contains("탐색 깊이") == true })
+        assertEquals(null, result.links[0].note)
+    }
+
+    @Test
+    fun `구글 검색 1단계에서도 결과 링크가 바로 잡힌다`() = runBlocking {
+        val searchUrl = GoogleSearch.buildUrl("예산")
+        val source = FakeSource(
+            static = mapOf(
+                searchUrl to PageContent(
+                    finalUrl = searchUrl,
+                    title = "예산 - Google 검색",
+                    html = """
+                        <a href="https://www.example.com/a">2026 예산 제1호</a>
+                        <a href="https://www.example.org/b">예산 편성 지침</a>
+                        <a href="https://www.hankyung.com/article/2026120212345">예산 뉴스</a>
+                    """.trimIndent(),
+                ),
+            ),
+        )
+
+        val outcome = coordinator(source, follow = false).run(
+            request = ScrapeRequest(
+                TargetKind.GOOGLE, "", "예산",
+                mode = ProcessMode.STATIC, followSearchLinks = false, maxDepth = 1, targetCount = 20,
+            ),
+            onProgress = { },
+        )
+
+        val result = (outcome as ScrapeOutcome.Success).result
+        assertEquals(1, result.links.size)
+        // 네이버·구글 결과 페이지 링크가 '기타'로, 뉴스는 뉴스로 잡힙니다(예전엔 0건).
+        assertEquals(2, result.otherCount)
+        assertEquals(1, result.newsCount)
+        assertEquals(3, result.fileCount)
+        assertEquals(0, result.stats.failedPages)
+    }
+
+    @Test
+    fun `네이버 검색 1단계에서 뉴스 기사와 결과 링크가 모두 잡힌다`() = runBlocking {
+        val searchUrl = NaverSearch.buildUrl("윤드로저")
+        val source = FakeSource(
+            static = mapOf(
+                searchUrl to PageContent(
+                    finalUrl = searchUrl,
+                    title = "윤드로저 : 네이버 뉴스검색",
+                    html = """
+                        <a href="https://www.naver.com/">네이버</a>
+                        <a href="https://search.naver.com/?ssc=tab.news.all&where=news">뉴스 탭</a>
+                        <a href="https://dict.naver.com/dict.search?query=윤드로저">사전</a>
+                        <a href="https://n.news.naver.com/mnews/article/277/0005721167?sid=102">네이버 뉴스 기사</a>
+                        <a href="https://www.mediafine.co.kr/news/articleView.html?idxno=77417">언론사 기사</a>
+                        <a href="https://news.example.com/notice">관련 보도</a>
+                        <a href="https://search.naver.com/search.naver?where=news">뉴스 탭2</a>
+                    """.trimIndent(),
+                ),
+            ),
+        )
+
+        val outcome = coordinator(source, follow = false).run(
+            request = ScrapeRequest(
+                TargetKind.NAVER, "", "윤드로저",
+                mode = ProcessMode.STATIC, followSearchLinks = false, maxDepth = 1, targetCount = 20,
+            ),
+            onProgress = { },
+        )
+
+        val result = (outcome as ScrapeOutcome.Success).result
+        assertEquals(1, result.newsCount)
+        // 나머지 결과 페이지는 '기타'로 잡히고, 네이버 자체 서비스(홈·검색 탭·사전)는 빠집니다.
+        assertEquals(2, result.otherCount)
+        val others = result.links[0].others.map { it.url }
+        assertTrue(others.none { it.contains("search.naver.com") })
+        assertTrue(others.none { it.contains("www.naver.com") })
+        assertTrue(others.none { it.contains("dict.naver.com") })
+    }
+
+    @Test
+    fun `네이버 자동 검색 차단 화면이면 사람 확인으로 넘긴다`() = runBlocking {
+        val searchUrl = NaverSearch.buildUrl("윤드로저")
+        val denied = PageContent(
+            finalUrl = "https://m.search.naver.com/search.naver?where=m_news&query=%EC%9C%A4%EB%93%9C%EB%A1%9C%EC%A0%80",
+            title = "윤드로저 :: 네이버 뉴스검색",
+            html = "<div id='m_search_deny_notice'>검색 서비스 이용이 제한되었습니다</div>",
+            textSample = "검색 서비스 이용이 제한되었습니다",
+            statusCode = 403,
+        )
+        val source = FakeSource(static = mapOf(searchUrl to denied))
+
+        val outcome = coordinator(source, follow = false).run(
+            request = ScrapeRequest(
+                TargetKind.NAVER, "", "윤드로저",
+                mode = ProcessMode.AUTO, followSearchLinks = false, maxDepth = 1,
+            ),
+            onProgress = { },
+        )
+
+        val check = (outcome as ScrapeOutcome.NeedsManualCheck)
+        assertEquals(PageHeuristics.NAVER_DENY_REASON, check.reason)
+    }
+
+    @Test
+    fun `자동 모드에서는 네이버 차단 페이지를 동적으로 다시 읽는다`() = runBlocking {
+        val searchUrl = NaverSearch.buildUrl("윤드로저")
+        val denied = PageContent(
+            finalUrl = searchUrl,
+            title = "네이버",
+            html = "<div id='m_search_deny_notice'>검색 서비스 이용이 제한되었습니다</div>",
+            statusCode = 403,
+        )
+        val rendered = PageContent(
+            finalUrl = searchUrl,
+            title = "윤드로저 : 네이버 뉴스검색",
+            links = listOf(
+                RawLink("https://n.news.naver.com/mnews/article/277/0005721167", "네이버 뉴스 기사"),
+                RawLink("https://www.mediafine.co.kr/news/articleView.html?idxno=77417", "언론사 기사"),
+            ),
+        )
+        val source = FakeSource(static = mapOf(searchUrl to denied), dynamic = mapOf(searchUrl to rendered))
+
+        val outcome = coordinator(source, follow = false).run(
+            request = ScrapeRequest(
+                TargetKind.NAVER, "", "윤드로저",
+                mode = ProcessMode.AUTO, followSearchLinks = false, maxDepth = 1,
+            ),
+            onProgress = { },
+        )
+
+        val result = (outcome as ScrapeOutcome.Success).result
+        assertTrue(source.dynamicCalls.contains(searchUrl))
+        assertEquals(1, result.newsCount)
+        assertEquals(1, result.otherCount)
+    }
+
+    @Test
+    fun `동적 엔진의 진행 상황이 화면 문구로 전달된다`() = runBlocking {
+        val source = object : PageSource {
+            override val hasDynamic: Boolean get() = true
+            override suspend fun staticFetch(url: String): PageContent =
+                PageContent(url, html = "<div id='root'></div><noscript>enable javascript</noscript>")
+
+            override suspend fun dynamicFetch(url: String): PageContent =
+                PageContent(url, links = listOf(RawLink("https://n.news.naver.com/mnews/article/1/2", "기사")))
+
+            override suspend fun dynamicFetch(
+                url: String,
+                targetLinks: Int,
+                onProgress: (FetchProgress) -> Unit,
+            ): PageContent {
+                onProgress(FetchProgress(FetchStage.LOADING))
+                onProgress(FetchProgress(FetchStage.RENDERING, foundLinks = 3))
+                onProgress(FetchProgress(FetchStage.EXPANDING, foundLinks = 7, round = 1, maxRounds = 5))
+                return dynamicFetch(url)
+            }
+        }
+        val messages = mutableListOf<ScrapeProgress>()
+
+        coordinator(source, follow = false).run(
+            request = ScrapeRequest(
+                TargetKind.NAVER, "", "윤드로저",
+                mode = ProcessMode.AUTO, followSearchLinks = false, maxDepth = 1,
+            ),
+            onProgress = { messages += it },
+        )
+
+        assertTrue(messages.any { it.message.contains("찾은 링크 3개") })
+        assertTrue(messages.any { it.message.contains("더보기 1/5") && it.collected == 7 })
     }
 
     @Test

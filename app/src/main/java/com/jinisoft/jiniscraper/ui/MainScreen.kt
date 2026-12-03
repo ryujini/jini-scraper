@@ -78,6 +78,7 @@ import com.jinisoft.jiniscraper.core.ResultFilter
 import com.jinisoft.jiniscraper.core.ResultFormatter
 import com.jinisoft.jiniscraper.core.ResultKind
 import com.jinisoft.jiniscraper.core.ScrapeOptions
+import com.jinisoft.jiniscraper.core.ScrapeProgress
 import com.jinisoft.jiniscraper.core.ScrapeRequest
 import com.jinisoft.jiniscraper.core.ScrapeResult
 import com.jinisoft.jiniscraper.core.SearchLink
@@ -717,9 +718,17 @@ private fun ProgressCard(state: ScrapeState, maxLinks: Int) {
             )
         }
         Spacer(Modifier.height(12.dp))
+        // 검색 링크 상한은 단계에 따라 비어 있을 수 있으니, 값이 있을 때만 보여 줍니다.
+        val searchLimit = progress?.total?.takeIf { it > 0 } ?: maxLinks
+        val foundLinks = progress?.collected ?: 0
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InfoChip("검색 링크 ${progress?.total ?: maxLinks}개까지")
-            InfoChip("다운로드 ${progress?.collected ?: 0}개", color = JiniColors.Amber)
+            InfoChip("검색 링크 ${searchLimit}개까지")
+            if (progress?.stage == ScrapeProgress.Stage.DOWNLOADS) {
+                InfoChip("다운로드 ${foundLinks}개", color = JiniColors.Amber)
+            } else {
+                // 페이지를 여는 중에도 찾은 링크 수가 실시간으로 늘어납니다.
+                InfoChip("찾은 링크 ${foundLinks}개", color = JiniColors.Amber)
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(

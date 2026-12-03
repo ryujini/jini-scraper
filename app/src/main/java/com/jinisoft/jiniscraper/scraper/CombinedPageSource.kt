@@ -1,5 +1,6 @@
 package com.jinisoft.jiniscraper.scraper
 
+import com.jinisoft.jiniscraper.core.FetchProgress
 import com.jinisoft.jiniscraper.core.PageContent
 import com.jinisoft.jiniscraper.core.PageSource
 import com.jinisoft.jiniscraper.core.ScrapeException
@@ -17,11 +18,20 @@ class CombinedPageSource(
 
     override suspend fun staticFetch(url: String): PageContent = static.fetch(url)
 
-    override suspend fun dynamicFetch(url: String): PageContent {
-        val engine = dynamic?.takeIf { it.available }
-            ?: throw ScrapeException("동적(WebView) 처리를 이 기기에서 쓸 수 없습니다.")
-        return engine.fetch(url)
-    }
+    override suspend fun dynamicFetch(url: String): PageContent = engine().fetch(url)
+
+    override suspend fun dynamicFetch(
+        url: String,
+        targetLinks: Int,
+        onProgress: (FetchProgress) -> Unit,
+    ): PageContent = engine().fetch(
+        url = url,
+        targetLinks = targetLinks,
+        onProgress = onProgress,
+    )
 
     override suspend fun probeContentType(url: String): String? = static.probeContentType(url)
+
+    private fun engine(): WebViewDynamicSource = dynamic?.takeIf { it.available }
+        ?: throw ScrapeException("동적(WebView) 처리를 이 기기에서 쓸 수 없습니다.")
 }

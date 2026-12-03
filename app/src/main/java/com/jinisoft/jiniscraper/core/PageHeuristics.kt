@@ -51,16 +51,34 @@ object PageHeuristics {
     )
 
     /**
+     * 네이버가 자동 검색을 봇으로 보고 내려주는 차단 화면의 문구.
+     *
+     * 정적 요청(Http 403 + `m_search_deny_notice`)과 WebView 렌더링 화면(문구만 남는 경우) 모두
+     * 이 문구가 나오면 더 읽지 않고 사람 확인으로 넘깁니다.
+     */
+    private val NAVER_DENY_MARKERS = listOf(
+        "검색 서비스 이용이 제한되었습니다",
+        "m_search_deny_notice",
+        "비정상적인 검색 요청",
+        "비정상적인 접근이 감지",
+        "일시적으로 검색이 제한",
+    )
+
+    /** 네이버 자동 검색 차단을 사용자에게 알리는 문구. */
+    const val NAVER_DENY_REASON = "네이버가 자동 검색을 제한했습니다 (검색 서비스 이용이 제한되었습니다)"
+
+    /**
      * 사람 확인이 필요한 화면이면 이유를 돌려줍니다. 아니면 null.
      */
     fun blockReason(page: PageContent): String? {
         if (page.finalUrl.contains("consent.google.")) return "구글 동의 화면이 떴습니다"
-        if (page.finalUrl.contains("sorry/index") || page.finalUrl.contains("/sorry/")) {
-            return "구글이 자동화된 요청으로 판단했습니다"
-        }
+        if (isChallengeUrl(page.finalUrl)) return "구글이 자동화된 요청으로 판단했습니다"
 
         val head = (page.title + " " + page.textSample.take(1500)).lowercase(Locale.ROOT)
         val html = page.html.orEmpty().lowercase(Locale.ROOT)
+
+        // 네이버는 403/200 어느 쪽으로도 '검색 서비스 이용이 제한되었습니다' 화면을 내려줍니다.
+        if (isNaverDenied(page)) return NAVER_DENY_REASON
 
         if (page.statusCode == 401) return "사이트가 로그인을 요구합니다 (HTTP 401)"
         if (page.statusCode == 403) return "사이트가 접속을 막았습니다 (HTTP 403)"
@@ -79,6 +97,25 @@ object PageHeuristics {
             return "사이트가 잠시 접속을 막고 있습니다 (HTTP 503)"
         }
         return null
+    }
+
+    /** 사람 확인 화면으로 넘어가는 주소인지(구글 sorry·동의 화면). */
+    fun isChallengeUrl(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return lower.contains("/sorry/") || lower.contains("google.com/sorry") ||
+            lower.contains("consent.google.")
+    }
+
+    /**
+     * 네이버가 자동 검색을 봇으로 판단해 내려주는 '검색 서비스 이용이 제한되었습니다' 화면인지.
+     *
+     * HTML(`m_search_deny_notice`)과 렌더링된 글(문구) 어느 쪽에 있어도 차단으로 봅니다.
+     */
+    fun isNaverDenied(page: PageContent): Boolean {
+        val text = (page.title + " " + page.textSample).lowercase(Locale.ROOT)
+        if (NAVER_DENY_MARKERS.any { text.contains(it) }) return true
+        val html = page.html.orEmpty().lowercase(Locale.ROOT)
+        return html.isNotEmpty() && NAVER_DENY_MARKERS.any { html.contains(it) }
     }
 
     /** 정적으로 받은 HTML이 비어 있어 자바스크립트 렌더링이 필요한 페이지인지. */

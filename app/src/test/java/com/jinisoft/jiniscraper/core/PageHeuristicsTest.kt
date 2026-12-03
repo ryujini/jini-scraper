@@ -79,5 +79,37 @@ class PageHeuristicsTest {
         assertTrue(NoiseFilter.isNoise("https://accounts.google.com/signin"))
         assertTrue(NoiseFilter.isNoise("https://example.com/style.css"))
         assertFalse(NoiseFilter.isNoise("https://example.com/board/1"))
+        // 네이버 뉴스 기사 링크는 검색 결과입니다 — 잡음으로 보지 않습니다.
+        assertFalse(NoiseFilter.isNoise("https://n.news.naver.com/mnews/article/001/0012345678"))
+    }
+
+    @Test
+    fun `네이버 자동 검색 차단 화면을 알아본다`() {
+        val static = PageContent(
+            finalUrl = "https://m.search.naver.com/search.naver?where=m_news&query=x",
+            title = "윤드로저 :: 네이버 뉴스검색",
+            html = "<div id='m_search_deny_notice'>검색 서비스 이용이 제한되었습니다</div>",
+            statusCode = 403,
+        )
+        assertEquals(PageHeuristics.NAVER_DENY_REASON, PageHeuristics.blockReason(static))
+        assertTrue(PageHeuristics.isNaverDenied(static))
+
+        // WebView로 그린 화면은 글로만 알려 줍니다.
+        val rendered = PageContent(
+            finalUrl = "https://m.search.naver.com/search.naver?where=m_news&query=x",
+            title = "네이버",
+            textSample = "검색 서비스 이용이 제한되었습니다 잠시 후 다시 이용해 주세요.",
+            statusCode = 200,
+        )
+        assertEquals(PageHeuristics.NAVER_DENY_REASON, PageHeuristics.blockReason(rendered))
+
+        // 일반 기사 페이지는 차단이 아닙니다.
+        val article = PageContent(
+            finalUrl = "https://n.news.naver.com/mnews/article/001/0012345678",
+            title = "에임드바이오 신약 임상 승인",
+            textSample = "에임드바이오가 임상 승인을 받았다.",
+            statusCode = 200,
+        )
+        assertNull(PageHeuristics.blockReason(article))
     }
 }

@@ -32,4 +32,23 @@ class NaverSearchTest {
         assertEquals("네이버 뉴스 검색 · 에임드바이오", NaverSearch.label(" 에임드바이오 ", true))
         assertEquals("네이버 검색 · 에임드바이오", NaverSearch.label("에임드바이오", false))
     }
+
+    @Test
+    fun `쓰지 않는 빈 파라미터를 붙이지 않는다`() {
+        val news = NaverSearch.buildUrl("윤드로저", news = true)
+        assertEquals(
+            "https://search.naver.com/search.naver?where=news&query=%EC%9C%A4%EB%93%9C%EB%A1%9C%EC%A0%80&sort=1&start=1",
+            news,
+        )
+        assertTrue(!news.contains("pd="))
+        assertTrue(!news.contains("ds="))
+        assertTrue(!news.contains("de="))
+        assertTrue(!news.contains("docid="))
+
+        val web = NaverSearch.buildUrl(" 윤드로저 ", news = false)
+        assertEquals(
+            "https://search.naver.com/search.naver?where=web&query=%EC%9C%A4%EB%93%9C%EB%A1%9C%EC%A0%80&start=1",
+            web,
+        )
+    }
 }

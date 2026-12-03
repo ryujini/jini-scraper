@@ -10,6 +10,18 @@ interface PageSource {
     suspend fun dynamicFetch(url: String): PageContent
 
     /**
+     * 동적(WebView) 엔진의 진행 상황을 받으면서 페이지를 엽니다.
+     *
+     * [targetLinks] 가 0 보다 크면 그만큼 찾았을 때 검색 '더보기'를 즉시 그만둡니다.
+     * 진행 상황을 지원하지 않는 구현은 기본 구현(그냥 [dynamicFetch])을 쓰면 됩니다.
+     */
+    suspend fun dynamicFetch(
+        url: String,
+        targetLinks: Int,
+        onProgress: (FetchProgress) -> Unit,
+    ): PageContent = dynamicFetch(url)
+
+    /**
      * 주소의 응답 Content-Type 만 가볍게 확인합니다(확장자가 없는 다운로드 주소 판별용).
      * 확인할 수 없으면 null — 이때는 주소 모양만으로 판단합니다.
      */
@@ -85,7 +97,13 @@ class ScrapeCoordinator(
             onProgress(ScrapeProgress(ScrapeProgress.Stage.LOADING, loadingMessage, root))
 
             val page = try {
-                fetchPage(root, request, preferDynamic = request.manualVerified && state.blockedUrl == root)
+                fetchPage(
+                    url = root,
+                    request = request,
+                    preferDynamic = request.manualVerified && state.blockedUrl == root,
+                    targetLinks = targetCount,
+                    onLiveProgress = liveProgress(root, onProgress),
+                )
             } catch (e: ScrapeException) {
                 return ScrapeOutcome.Failed(e.message ?: "페이지를 열지 못했습니다.")
             } catch (e: CancellationException) {
@@ -125,17 +143,19 @@ class ScrapeCoordinator(
             // 메인(루트) 페이지를 먼저 끝까지 분석합니다 — 링크를 모두 분류(뉴스·동영상·다운로드·사진·기타)해
             // 결과와 건수를 이 단계에서 완성한 뒤에야 상세 페이지로 넘어갑니다.
             val serp = isSearchRoot(request, root)
+            val naverSerp = isNaverSearchRoot(request, root)
             val pageLinks = enrichFiles(page.linksOrParse())
             val children = collectChildren(
                 page = page,
                 request = request,
                 filterByKeyword = request.targetKind == TargetKind.URL,
                 serp = serp,
+                naverSerp = naverSerp,
                 parentUrl = page.finalUrl.ifBlank { root },
                 childDepth = 2,
                 pageLinks = pageLinks,
             )
-            val group = extractGroup(
+            val extracted = extractGroup(
                 page = page,
                 request = request,
                 title = page.title.ifBlank { UrlTools.host(root) },
@@ -143,25 +163,33 @@ class ScrapeCoordinator(
                 remainingBudget = (options.maxDownloadsTotal - state.totalFiles).coerceAtLeast(0),
                 excludeFromOther = children.urls,
                 serp = serp,
+                naverSerp = naverSerp,
                 pageLinks = pageLinks,
             )
+            // 1단계(검색 링크 내부까지 들어가지 않기)에서는 검색 결과 링크를 대기열에 넣지 않고
+            // 루트 그룹의 '기타' 결과로 바로 담습니다. 예전에는 이 링크들을 대기열에만 넣고 '기타'에서
+            // 빼 버려, 다음 단계에서 깊이 초과로 건너뛰면서 결과가 0건으로 끝났습니다.
+            val depthOne = maxDepth <= 1
+            val group = if (depthOne) mergeShallowResults(extracted, children.links, request) else extracted
 
             val visited = state.visited.toMutableSet()
             visited.add(UrlTools.normalize(root))
             val queue = ArrayDeque(state.queue)
-            children.links.forEach { child ->
-                if (ScrapeLimits.withinUrlBudget(queue.size, state.done.size) && visited.add(child.url)) {
-                    queue.addLast(
-                        QueueItem(
-                            url = child.url,
-                            title = child.title,
-                            depth = 2,
-                            parentUrl = page.finalUrl.ifBlank { root },
-                            discoveredFrom = page.finalUrl.ifBlank { root },
-                            snippet = child.snippet,
-                            source = child.source,
-                        ),
-                    )
+            if (!depthOne) {
+                children.links.forEach { child ->
+                    if (ScrapeLimits.withinUrlBudget(queue.size, state.done.size) && visited.add(child.url)) {
+                        queue.addLast(
+                            QueueItem(
+                                url = child.url,
+                                title = child.title,
+                                depth = 2,
+                                parentUrl = page.finalUrl.ifBlank { root },
+                                discoveredFrom = page.finalUrl.ifBlank { root },
+                                snippet = child.snippet,
+                                source = child.source,
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -233,7 +261,13 @@ class ScrapeCoordinator(
             pagesVisited++
 
             val preferDynamic = request.manualVerified && state.blockedUrl == item.url
-            val page = fetchQuietly(item.url, request, preferDynamic)
+            val page = fetchQuietly(
+                url = item.url,
+                request = request,
+                preferDynamic = preferDynamic,
+                targetLinks = targetCount,
+                onLiveProgress = liveProgress(item.url, onProgress, depth = item.depth, maxDepth = maxDepth),
+            )
 
             val group: SearchLink = if (page == null) {
                 failedCount++
@@ -285,6 +319,7 @@ class ScrapeCoordinator(
                             request = request,
                             filterByKeyword = request.targetKind == TargetKind.URL || item.depth >= 2,
                             serp = isSearchRoot(request, item.url),
+                            naverSerp = isNaverSearchRoot(request, item.url),
                             parentUrl = page.finalUrl.ifBlank { item.url },
                             childDepth = item.depth + 1,
                             pageLinks = pageLinks,
@@ -304,6 +339,7 @@ class ScrapeCoordinator(
                         remainingBudget = (options.maxDownloadsTotal - totalFiles).coerceAtLeast(0),
                         excludeFromOther = children?.urls ?: emptySet(),
                         serp = isSearchRoot(request, item.url),
+                        naverSerp = isNaverSearchRoot(request, item.url),
                         pageLinks = pageLinks,
                         parentUrl = item.parentUrl,
                         depth = item.depth,
@@ -509,6 +545,26 @@ class ScrapeCoordinator(
         request.targetKind == TargetKind.GOOGLE && SearchWaitSpec.isSearchResultsPage(url)
 
     /**
+     * 네이버 '검색 결과' 루트인지 — 이때는 네이버 검색 메뉴·도움말 같은 검색 화면 링크만 빼고
+     * 기사(`n.news.naver.com`)·언론사·결과 링크는 모두 남깁니다.
+     */
+    private fun isNaverSearchRoot(request: ScrapeRequest, url: String): Boolean =
+        request.targetKind == TargetKind.NAVER && SearchWaitSpec.isSearchResultsPage(url)
+
+    /**
+     * 네이버 검색 화면의 '검색 결과가 아닌' 링크인지.
+     *
+     * 검색 탭·쇼핑·사전·지도·홈(`www.naver.com`) 같은 네이버 자체 서비스 링크입니다.
+     * 다만 네이버 뉴스 기사(`n.news.naver.com`, `news.naver.com`)는 결과이므로 남깁니다.
+     * (예전에는 `.naver.com` 을 통째로 빼서 기사까지 잃었습니다.)
+     */
+    private fun isNaverNoise(url: String): Boolean {
+        if (NoiseFilter.isNoise(url)) return true
+        val host = UrlTools.host(url)
+        return host.endsWith(".naver.com") && !NewsDetector.isNewsHost(host)
+    }
+
+    /**
      * 다음에 살펴볼 '검색 링크'를 모으는 곳.
      *
      * [serp]가 true면 구글 검색 결과 페이지를 수집하는 중입니다. 이때는 광고·트래킹과
@@ -523,6 +579,7 @@ class ScrapeCoordinator(
         request: ScrapeRequest,
         filterByKeyword: Boolean,
         serp: Boolean = false,
+        naverSerp: Boolean = false,
         parentUrl: String = "",
         childDepth: Int = 2,
         pageLinks: List<RawLink>? = null,
@@ -555,10 +612,12 @@ class ScrapeCoordinator(
                 if (link.image || link.media) continue
                 if (GoogleSerpFilter.isSerpNoise(url)) continue
             } else {
+                if (naverSerp && isNaverNoise(url)) continue
                 if (NoiseFilter.isNoise(url) || LinkRanker.isExcluded(url)) continue
                 if (link.downloadAttr || link.media) continue
-                if (DownloadDetector.isDownloadUrl(url) || VideoDetector.isVideoUrl(url) ||
-                    NewsDetector.isNewsUrl(url)
+                // 네이버 검색 결과에서는 기사·파일 링크도 다음 단계에서 들어가 볼 '검색 링크'입니다.
+                if (!naverSerp && (DownloadDetector.isDownloadUrl(url) || VideoDetector.isVideoUrl(url) ||
+                        NewsDetector.isNewsUrl(url))
                 ) {
                     continue
                 }
@@ -607,6 +666,7 @@ class ScrapeCoordinator(
         remainingBudget: Int,
         excludeFromOther: Set<String> = emptySet(),
         serp: Boolean = false,
+        naverSerp: Boolean = false,
         pageLinks: List<RawLink>? = null,
         parentUrl: String = "",
         depth: Int = 1,
@@ -645,6 +705,7 @@ class ScrapeCoordinator(
         val otherCandidates = linksForGroup
             .filterNot { it.image || it.media }
             .filterNot { link -> serp && GoogleSerpFilter.isSerpNoise(link.url) }
+            .filterNot { link -> naverSerp && isNaverNoise(link.url) }
             .filterNot { link ->
                 filterByKeyword &&
                     !LinkRanker.matches(link.text, link.url, keyword) &&
@@ -767,16 +828,24 @@ class ScrapeCoordinator(
         url: String,
         request: ScrapeRequest,
         preferDynamic: Boolean = false,
+        targetLinks: Int = 0,
+        onLiveProgress: ((FetchProgress) -> Unit)? = null,
     ): PageContent = when (request.mode) {
-        ProcessMode.DYNAMIC -> dynamicOrThrow(url)
+        ProcessMode.DYNAMIC -> dynamicOrThrow(url, targetLinks, onLiveProgress)
         ProcessMode.STATIC -> source.staticFetch(url)
-        ProcessMode.AUTO -> autoFetch(url, request, preferDynamic)
+        ProcessMode.AUTO -> autoFetch(url, request, preferDynamic, targetLinks, onLiveProgress)
     }
 
-    private suspend fun autoFetch(url: String, request: ScrapeRequest, preferDynamic: Boolean): PageContent {
+    private suspend fun autoFetch(
+        url: String,
+        request: ScrapeRequest,
+        preferDynamic: Boolean,
+        targetLinks: Int,
+        onLiveProgress: ((FetchProgress) -> Unit)?,
+    ): PageContent {
         // 수동 확인을 마친 뒤에는 그 WebView 의 쿠키로 바로 이어서 받습니다.
         if (preferDynamic && source.hasDynamic) {
-            val dynamic = quietDynamic(url)
+            val dynamic = quietDynamic(url, targetLinks, onLiveProgress)
             if (dynamic != null) return dynamic
         }
 
@@ -789,7 +858,7 @@ class ScrapeCoordinator(
         }
 
         if (static == null) {
-            if (source.hasDynamic) return dynamicOrThrow(url)
+            if (source.hasDynamic) return dynamicOrThrow(url, targetLinks, onLiveProgress)
             throw ScrapeException("페이지를 열지 못했습니다.")
         }
 
@@ -800,21 +869,29 @@ class ScrapeCoordinator(
         // 그대로 읽으면 0건이 되므로 WebView 로 실제 결과가 그려질 때까지 기다립니다.
         val searchNeedsRendering = SearchWaitSpec.needsRendering(static, url)
         if ((blocked != null || needsRendering || searchNeedsRendering) && source.hasDynamic) {
-            val dynamic = quietDynamic(url)
+            val dynamic = quietDynamic(url, targetLinks, onLiveProgress)
             if (dynamic != null) return dynamic
         }
         return static
     }
 
-    private suspend fun dynamicOrThrow(url: String): PageContent {
+    private suspend fun dynamicOrThrow(
+        url: String,
+        targetLinks: Int = 0,
+        onLiveProgress: ((FetchProgress) -> Unit)? = null,
+    ): PageContent {
         if (!source.hasDynamic) {
             throw ScrapeException("동적(WebView) 처리를 이 기기에서 쓸 수 없습니다. 정적 처리로 바꿔 보세요.")
         }
-        return source.dynamicFetch(url)
+        return source.dynamicFetch(url, targetLinks, onLiveProgress ?: {})
     }
 
-    private suspend fun quietDynamic(url: String): PageContent? = try {
-        source.dynamicFetch(url)
+    private suspend fun quietDynamic(
+        url: String,
+        targetLinks: Int = 0,
+        onLiveProgress: ((FetchProgress) -> Unit)? = null,
+    ): PageContent? = try {
+        source.dynamicFetch(url, targetLinks, onLiveProgress ?: {})
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -825,12 +902,72 @@ class ScrapeCoordinator(
         url: String,
         request: ScrapeRequest,
         preferDynamic: Boolean,
+        targetLinks: Int = 0,
+        onLiveProgress: ((FetchProgress) -> Unit)? = null,
     ): PageContent? = try {
-        fetchPage(url, request, preferDynamic)
+        fetchPage(url, request, preferDynamic, targetLinks, onLiveProgress)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         null
+    }
+
+    /**
+     * 동적 엔진이 보내는 실시간 진행 상황을 화면 문구로 바꿔 넘깁니다.
+     *
+     * [depth] 가 있으면 어떤 단계에서 열고 있는지까지 함께 보여 주어, 얼마나 남았는지 알 수 있게 합니다.
+     */
+    private fun liveProgress(
+        url: String,
+        onProgress: (ScrapeProgress) -> Unit,
+        depth: Int = 0,
+        maxDepth: Int = 0,
+    ): (FetchProgress) -> Unit = { live ->
+        onProgress(
+            ScrapeProgress(
+                stage = ScrapeProgress.Stage.LOADING,
+                message = if (depth > 0 && maxDepth > 0) {
+                    "깊이 ${depth}/$maxDepth · ${live.message()}"
+                } else {
+                    live.message()
+                },
+                currentUrl = url,
+                collected = live.foundLinks,
+                total = 0,
+            ),
+        )
+    }
+
+    /**
+     * 1단계('검색 링크 내부까지 들어가기' 끄기) 결과 만들기.
+     *
+     * 검색 결과 링크를 버리지 않고 루트 그룹의 '기타' 링크로 담습니다(키워드·추출 종류 필터는
+     * [collectChildren]·[extractGroup] 단계에서 이미 적용됨). 직접 URL 키워드 검색처럼 이미
+     * 다른 종류로 분류된 링크는 중복으로 넣지 않습니다.
+     */
+    private fun mergeShallowResults(
+        group: SearchLink,
+        children: List<SearchLink>,
+        request: ScrapeRequest,
+    ): SearchLink {
+        if (children.isEmpty()) return group
+        // '기타'를 모으지 않는 요청(다운로드만·뉴스만 등)에는 일반 페이지 링크를 끼워 넣지 않습니다.
+        if (request.collectKind != ResultKind.ALL && request.collectKind != ResultKind.OTHER) return group
+        val existing = group.links.mapTo(HashSet()) { UrlTools.normalize(it.url) }
+        val merged = children.mapNotNull { child ->
+            if (!existing.add(UrlTools.normalize(child.url))) return@mapNotNull null
+            DownloadLink(
+                url = child.url,
+                label = child.title.ifBlank { UrlTools.host(child.url) }.take(160),
+                fromUrl = group.url,
+                kind = LinkKind.OTHER,
+            )
+        }
+        if (merged.isEmpty()) return group
+        return group.copy(
+            links = group.links.filter { it.kind != LinkKind.OTHER } + group.others + merged,
+            note = null,
+        )
     }
 
     companion object {

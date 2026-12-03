@@ -15,16 +15,19 @@ object ScrapeLimits {
     const val MAX_URL_COUNT = 500
 
     /** 검색 결과 '더보기'·'다음'으로 결과를 늘리는 최대 횟수. */
-    const val MAX_SEARCH_MORE = 10
+    const val MAX_SEARCH_MORE = 5
 
     /** 페이지 하나의 최대 대기 시간(로딩 완료 확인 + 지연 로딩 스크롤). */
     const val MAX_PAGE_WAIT_MS = 20_000L
 
+    /** WebView 가 페이지를 열 때 기다리는 최대 시간(예전 45초 → 20초). */
+    const val MAX_LOAD_WAIT_MS = 20_000L
+
     /** 검색 '더보기' 한 번을 누른 뒤 새 결과가 그려지길 기다리는 시간. */
     const val SEARCH_ACTION_WAIT_MS = 4_000L
 
-    /** 검색 결과 화면 전체(더보기 10회 포함)에 쓰는 최대 시간. */
-    const val MAX_SEARCH_WAIT_MS = 60_000L
+    /** 검색 결과 화면 전체(더보기 포함)에 쓰는 최대 시간. */
+    const val MAX_SEARCH_WAIT_MS = 25_000L
 
     /** 화면이 안정됐다고 보기까지 같은 상태가 연속으로 보여야 하는 횟수. */
     const val STABLE_POLLS = 2

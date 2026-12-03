@@ -44,10 +44,9 @@ object SearchWaitSpec {
         return false
     }
 
-    /** 사람 확인이 필요한 화면(구글 sorry·동의, 캡차)인지. */
+    /** 사람 확인이 필요한 화면(구글 sorry·동의, 캡차, 네이버 검색 제한)인지. */
     fun isChallenge(url: String, text: String): Boolean {
-        val lowerUrl = url.lowercase(Locale.ROOT)
-        if (lowerUrl.contains("/sorry/") || lowerUrl.contains("consent.google.")) return true
+        if (PageHeuristics.isChallengeUrl(url)) return true
         val body = text.lowercase(Locale.ROOT)
         return listOf(
             "unusual traffic",
@@ -57,6 +56,9 @@ object SearchWaitSpec {
             "i'm not a robot",
             "recaptcha",
             "hcaptcha",
+            // 네이버 모바일 검색 차단 화면
+            "검색 서비스 이용이 제한되었습니다",
+            "m_search_deny_notice",
         ).any { body.contains(it) }
     }
 
@@ -98,8 +100,12 @@ object SearchWaitSpec {
     /**
      * 실제 검색 결과로 볼 수 있는 링크 수.
      *
-     * 구글 SERP 는 계정·정책·검색 탭·설정 링크를 빼고, 네이버는 네이버 자체 링크를 뺍니다.
+     * 구글 SERP 는 계정·정책·검색 탭·설정 링크를 빼고, 네이버는 네이버 '검색' 자체 링크를 뺍니다.
      * (상단 메뉴/로그인/푸터가 결과 수에 섞이지 않게 하는 것이 핵심입니다.)
+     *
+     * 다만 네이버 뉴스 검색의 핵심 결과인 `n.news.naver.com`·`news.naver.com` 기사는
+     * 네이버 주소라도 반드시 결과로 세야 합니다. 예전에는 `.naver.com` 을 통째로 빼서
+     * 기사 링크만 있는 검색 결과가 '0건'으로 판정됐습니다.
      */
     fun countResultLinks(links: List<RawLink>, searchUrl: String): Int {
         val searchHost = hostOf(searchUrl)
@@ -111,11 +117,17 @@ object SearchWaitSpec {
             if (host.isEmpty()) return@count false
             when {
                 google -> !GoogleSerpFilter.isSerpNoise(link.url)
-                naver -> host != searchHost && !host.endsWith(".naver.com") &&
-                    !host.endsWith("pstatic.net")
+                naver -> isNaverResultLink(host, link.url, searchHost)
                 else -> host != searchHost
             }
         }
+    }
+
+    /** 네이버 검색 결과로 세야 하는 링크인지 — 뉴스 기사 호스트는 네이버 주소라도 결과입니다. */
+    private fun isNaverResultLink(host: String, url: String, searchHost: String): Boolean {
+        if (host.endsWith("pstatic.net")) return false
+        if (NewsDetector.isNewsHost(host)) return true
+        return host != searchHost && !host.endsWith(".naver.com")
     }
 
     /**
