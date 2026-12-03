@@ -1,5 +1,6 @@
 package com.jinisoft.jiniscraper.update
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -193,6 +194,7 @@ class UpdateService : Service() {
         return builder.build()
     }
 
+    @SuppressLint("MissingPermission") // areNotificationsEnabled() 확인 후 권한이 있으면 거부될 수 없음
     private fun notify(id: Int, notification: Notification) {
         val manager = NotificationManagerCompat.from(this)
         if (!manager.areNotificationsEnabled()) return
