@@ -3,6 +3,7 @@ package com.jinisoft.jiniscraper
 import android.app.Application
 import android.webkit.CookieManager
 import com.jinisoft.jiniscraper.data.ExternalNetwork
+import com.jinisoft.jiniscraper.data.PageDatabase
 import com.jinisoft.jiniscraper.data.ResultStore
 import com.jinisoft.jiniscraper.data.SettingsStore
 import com.jinisoft.jiniscraper.net.OkHttpStaticSource
@@ -40,6 +41,8 @@ class JiniScraperApp : Application() {
             onRunStarted = { ScraperForegroundService.start(this) },
             onResultSaved = { result -> resultStore.save(result) },
             onResultCleared = { resultStore.clear() },
+            // 페이지 단위 수집 기록(URL 별 중복 병합)은 SQLite 에 따로 쌓습니다.
+            pages = PageDatabase(this),
         )
         ScrapeCenter.restoreSaved(resultStore.load())
     }

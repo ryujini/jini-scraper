@@ -1,5 +1,7 @@
 package com.jinisoft.jiniscraper.scraper
 
+import android.util.Log
+import com.jinisoft.jiniscraper.core.PageRecord
 import com.jinisoft.jiniscraper.core.ScrapeCoordinator
 import com.jinisoft.jiniscraper.core.ScrapeOptions
 import com.jinisoft.jiniscraper.core.ScrapeOutcome
@@ -7,6 +9,7 @@ import com.jinisoft.jiniscraper.core.ScrapeRequest
 import com.jinisoft.jiniscraper.core.ScrapeResume
 import com.jinisoft.jiniscraper.core.ScrapeResult
 import com.jinisoft.jiniscraper.core.SearchLink
+import com.jinisoft.jiniscraper.data.PageDatabase
 import com.jinisoft.jiniscraper.net.OkHttpStaticSource
 import com.jinisoft.jiniscraper.web.WebViewDynamicSource
 import kotlinx.coroutines.CancellationException
@@ -43,6 +46,7 @@ object ScrapeCenter {
     private var onRunStarted: (() -> Unit)? = null
     private var onResultSaved: ((ScrapeResult) -> Unit)? = null
     private var onResultCleared: (() -> Unit)? = null
+    private var pageDatabase: PageDatabase? = null
     private var options: ScrapeOptions = ScrapeOptions()
 
     fun install(
@@ -52,6 +56,7 @@ object ScrapeCenter {
         onRunStarted: (() -> Unit)? = null,
         onResultSaved: ((ScrapeResult) -> Unit)? = null,
         onResultCleared: (() -> Unit)? = null,
+        pages: PageDatabase? = null,
     ) {
         staticSource = static
         dynamicSource = dynamic
@@ -59,6 +64,7 @@ object ScrapeCenter {
         this.onRunStarted = onRunStarted
         this.onResultSaved = onResultSaved
         this.onResultCleared = onResultCleared
+        this.pageDatabase = pages
     }
 
     /** 앱을 다시 열었을 때 지난번 결과를 화면에 올려 둡니다(기기 안 저장본). */
@@ -85,7 +91,11 @@ object ScrapeCenter {
             maxSearchLinks = request.maxSearchLinks,
             targetCount = request.targetCount,
         )
-        val coordinator = ScrapeCoordinator(source, runOptions)
+        val coordinator = ScrapeCoordinator(
+            source = source,
+            options = runOptions,
+            onPage = { record -> savePageRecord(record) },
+        )
 
         job = scope.launch {
             try {
@@ -104,6 +114,8 @@ object ScrapeCenter {
                     is ScrapeOutcome.Success -> {
                         publish(machine.succeed(outcome.result))
                         onResultSaved?.invoke(outcome.result)
+                        // 단계별 수집 통계를 logcat 에도 남깁니다.
+                        Log.i(TAG, "스크랩 완료: ${outcome.result.stats.summary()}")
                     }
                     is ScrapeOutcome.NeedsManualCheck -> publish(
                         machine.needsManual(outcome.url, outcome.reason, outcome.resume),
@@ -189,6 +201,13 @@ object ScrapeCenter {
         persistPartial()
     }
 
+    /** 페이지 단위 수집 결과를 SQLite DB 에 쌓습니다(같은 URL 은 병합). */
+    private fun savePageRecord(record: PageRecord) {
+        val database = pageDatabase ?: return
+        runCatching { database.upsert(record) }
+            .onFailure { Log.w(TAG, "페이지 저장 실패(${record.url}): ${it.message}") }
+    }
+
     /** 중지·실패로 끝나도 지금까지 모은 결과를 기기에 남깁니다. */
     private fun persistPartial() {
         val current = state.value
@@ -199,4 +218,6 @@ object ScrapeCenter {
     private fun publish(newState: ScrapeState) {
         _state.value = newState
     }
+
+    private const val TAG = "JiniScrape"
 }

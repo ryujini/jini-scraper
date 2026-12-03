@@ -40,6 +40,15 @@ class ResultCodecTest {
         targetReached = true,
         startedAt = 1000L,
         finishedAt = 2000L,
+        stats = ScrapeStats(
+            searchResults = 12,
+            pagesVisited = 5,
+            contentsCollected = 4,
+            linksFound = 9,
+            duplicatesRemoved = 4,
+            failedPages = 1,
+            adsRemoved = 3,
+        ),
     )
 
     @Test
@@ -59,6 +68,10 @@ class ResultCodecTest {
         assertEquals("보고서.pdf", result.links[0].links[0].label)
         assertEquals("2개 찾음", result.links[0].note)
         assertNull(result.links[1].note)
+        assertEquals(12, result.stats.searchResults)
+        assertEquals(5, result.stats.pagesVisited)
+        assertEquals(4, result.stats.contentsCollected)
+        assertEquals(1, result.stats.failedPages)
     }
 
     @Test

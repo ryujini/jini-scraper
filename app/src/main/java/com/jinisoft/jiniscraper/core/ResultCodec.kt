@@ -26,6 +26,7 @@ object ResultCodec {
         root.put("targetReached", result.targetReached)
         root.put("startedAt", result.startedAt)
         root.put("finishedAt", result.finishedAt)
+        root.put("stats", encodeStats(result.stats))
 
         val links = JSONArray()
         result.links.take(MAX_LINKS).forEach { link ->
@@ -33,6 +34,10 @@ object ResultCodec {
             item.put("title", link.title)
             item.put("url", link.url)
             if (link.note != null) item.put("note", link.note)
+            if (!link.snippet.isNullOrBlank()) item.put("snippet", link.snippet)
+            if (!link.source.isNullOrBlank()) item.put("source", link.source)
+            item.put("parentUrl", link.parentUrl)
+            item.put("depth", link.depth)
             val found = JSONArray()
             link.links.forEach { foundLink ->
                 val child = JSONObject()
@@ -81,6 +86,10 @@ object ResultCodec {
                 url = url,
                 links = found,
                 note = item.optString("note").ifBlank { null },
+                snippet = item.optString("snippet").ifBlank { null },
+                source = item.optString("source").ifBlank { null },
+                parentUrl = item.optString("parentUrl"),
+                depth = item.optInt("depth", 1),
             )
         }
         if (links.isEmpty()) return null
@@ -97,6 +106,30 @@ object ResultCodec {
             targetReached = root.optBoolean("targetReached", false),
             startedAt = root.optLong("startedAt", 0L),
             finishedAt = root.optLong("finishedAt", 0L),
+            stats = decodeStats(root.optJSONObject("stats")),
+        )
+    }
+
+    private fun encodeStats(stats: ScrapeStats): JSONObject = JSONObject().apply {
+        put("searchResults", stats.searchResults)
+        put("pagesVisited", stats.pagesVisited)
+        put("contentsCollected", stats.contentsCollected)
+        put("linksFound", stats.linksFound)
+        put("duplicatesRemoved", stats.duplicatesRemoved)
+        put("failedPages", stats.failedPages)
+        put("adsRemoved", stats.adsRemoved)
+    }
+
+    private fun decodeStats(json: JSONObject?): ScrapeStats {
+        if (json == null) return ScrapeStats()
+        return ScrapeStats(
+            searchResults = json.optInt("searchResults", 0),
+            pagesVisited = json.optInt("pagesVisited", 0),
+            contentsCollected = json.optInt("contentsCollected", 0),
+            linksFound = json.optInt("linksFound", 0),
+            duplicatesRemoved = json.optInt("duplicatesRemoved", 0),
+            failedPages = json.optInt("failedPages", 0),
+            adsRemoved = json.optInt("adsRemoved", 0),
         )
     }
 }

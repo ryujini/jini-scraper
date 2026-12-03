@@ -22,4 +22,6 @@ class CombinedPageSource(
             ?: throw ScrapeException("동적(WebView) 처리를 이 기기에서 쓸 수 없습니다.")
         return engine.fetch(url)
     }
+
+    override suspend fun probeContentType(url: String): String? = static.probeContentType(url)
 }

@@ -25,8 +25,8 @@ android {
         applicationId = "com.jinisoft.jiniscraper"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
 
         // 앱이 스스로 새 버전을 확인하는 주소(공개 저장소의 최신 릴리스)
         buildConfigField(

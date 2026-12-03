@@ -758,6 +758,20 @@ private fun ResultSummary(
                 InfoChip("광고 ${result.adSkipped} 제외", color = JiniColors.Muted)
             }
         }
+        // 단계별 수집 통계 — 방문·수집·중복·실패를 한 줄로 보여 줍니다.
+        val stats = result.stats
+        if (stats.pagesVisited > 0 || stats.contentsCollected > 0 || stats.failedPages > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = buildString {
+                    if (stats.searchResults > 0) append("검색 결과 ${stats.searchResults}건 · ")
+                    append("방문 ${stats.pagesVisited}곳 · 내용 ${stats.contentsCollected}곳 · ")
+                    append("중복 ${stats.duplicatesRemoved} · 실패 ${stats.failedPages}")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = JiniColors.Muted,
+            )
+        }
         Spacer(Modifier.height(12.dp))
         Text("종류별 보기", style = MaterialTheme.typography.labelMedium, color = JiniColors.Muted)
         Spacer(Modifier.height(6.dp))
@@ -862,6 +876,25 @@ private fun SearchLinkCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+            link.snippet?.takeIf { it.isNotBlank() }?.let { snippet ->
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JiniColors.Muted,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            link.source?.takeIf { it.isNotBlank() }?.let { source ->
+                Text(
+                    text = "출처: $source",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = JiniColors.Muted.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = link.url,

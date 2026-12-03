@@ -1,11 +1,35 @@
-# 🕷️ 지니스크랩 (Jini Scraper) v1.1.1
+# 🕷️ 지니스크랩 (Jini Scraper) v1.2.0
 
 **검색 링크부터 다운로드·동영상·뉴스·사진 주소까지 한 번에 모아 주는 안드로이드 앱입니다.**
 정적(OkHttp + Jsoup)과 동적(WebView) 엔진을 상황에 맞게 써서, 자바스크립트로 그려지는 페이지까지 읽습니다.
 광고·트래킹 리다이렉트는 걷어내고, 사람 확인(캡차) 화면에서는 스스로 멈춰 사용자가 직접 통과하게 합니다.
 
+## v1.2.0 — 통합 웹 스크랩 엔진 개선
+
+- **검색 결과 더보기**: '더보기·결과 더보기·다음'을 자동으로 찾아 **최대 10회** 누르고,
+  누를 때마다 실제 결과 링크가 늘었는지 확인합니다. 결과가 두 번 연속 늘지 않으면 바로 멈춥니다.
+  버튼이 없으면 스크롤로 지연 로딩을 시도합니다.
+- **일반 페이지도 기다립니다**: `onPageFinished` 만으로 끝내지 않고 문서 상태(readyState)·DOM 크기·
+  글자 수·남은 사진·링크 수를 보며 **최대 20초**까지 안정될 때까지 기다리고, 스크롤해 지연 로딩
+  콘텐츠를 불러옵니다. 같은 출처(same-origin) iframe 안의 글·링크·미디어도 함께 봅니다.
+- **본문·메타 수집**: 제목, description, 본문(머리말·꼬리말·메뉴·광고·script·style·noscript 제외),
+  작성자, 게시일, h1~h3, canonical 을 함께 뽑습니다.
+- **사진·동영상·파일 확장**: `srcset`·`picture`·`data-src`·`data-original`·`og:image`·CSS
+  `background-image` 까지 사진으로 모으고, `poster`·`og:video`·iframe 임베드는 동영상 정보로 남깁니다.
+  PDF·문서·압축은 **Content-Type 까지 확인**해(확장자가 없어도) 다운로드로 분류합니다.
+- **URL 정규화·광고 구분**: 조각·기본 포트·추적 파라미터만 지우고 콘텐츠 파라미터는 유지하며,
+  끝 슬래시를 통일합니다. 광고는 호스트·경로·파라미터를 **단어 단위**로 보고, 광고 슬롯 안의 링크는
+  DOM 문맥으로 걸러 `download`·`adapter`·`shadow` 같은 정상 주소를 잘못 빼지 않습니다.
+- **SQLite 페이지 저장**: 페이지마다 `url, title, description, content, images, videos, files, links,
+  parentUrl, depth, domain, status, collectedAt` 을 `jini_scraper_pages.db` 에 쌓고,
+  같은 URL 은 새 행 없이 새 사진·파일·링크만 병합합니다. (기존 `last_result.json` 화면 저장은 그대로)
+- **단계별 통계**: 검색 결과 수·방문한 페이지·내용을 뽑은 페이지·링크·중복·실패·광고 제외 수를
+  결과 화면과 logcat 에 남깁니다.
+- 기본 상한: `MAX_DEPTH=5`, `MAX_URL_COUNT=500`, `MAX_SEARCH_MORE=10`, `MAX_PAGE_WAIT=20초`,
+  같은 도메인 최소 요청 간격 1.2초.
+
 - 패키지: `com.jinisoft.jiniscraper`
-- 버전: **1.1.1** (`versionCode 3`)
+- 버전: **1.2.0** (`versionCode 4`)
 - 최소 지원: Android 8.0 (API 26) / 대상: API 34
 - 서명: 지니 앱 공용 키 `CN=Jini Apps`
   (`SHA-256 4ef694473149b386435b47247aa2804ccde50bcc74dabdaf4bc033cebff7af2a`)
@@ -31,6 +55,7 @@
 - **목표 추출 건수**: 도달하면 남은 페이지를 살펴보지 않고 바로 끝냅니다(0 또는 빈칸 = 제한 없음).
 - **페이지 처리 방식**: 자동(정적 우선 → 필요 시 동적) / 정적 / 동적
 - **검색 링크 내부까지 들어가기** 옵션과 한 번에 살펴볼 검색 링크 수(10·20·30·50)
+- **검색 결과 더보기**는 자동으로 최대 10회까지 누르고, 실제 결과가 늘었는지 확인합니다
 
 ### 수집하는 링크
 - **다운로드**: `.pdf`, `.zip`, `.rar`, `.7z`, `.apk`, `.exe`, `.dmg`, `.iso`, `.tar.gz`, `.hwp`, `.docx`, `.xlsx` 등
@@ -135,7 +160,7 @@ app/src/main/java/com/jinisoft/jiniscraper/
   service/   포그라운드 서비스와 알림
   update/    최신 버전 확인·APK 다운로드·설치
   ui/        Compose 화면 (입력, 결과, 내장 웹뷰, 설정)
-app/src/test/java/...   단위 테스트 174개
+app/src/test/java/...   단위 테스트 218개
 ```
 
 ## 주의

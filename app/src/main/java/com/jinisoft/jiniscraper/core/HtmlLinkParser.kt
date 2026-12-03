@@ -24,6 +24,7 @@ object HtmlLinkParser {
             media: Boolean = false,
             image: Boolean = false,
             embed: Boolean = false,
+            adContext: Boolean = false,
         ) {
             if (href.isNullOrBlank()) return
             val resolved = UrlTools.resolve(baseUrl, href) ?: return
@@ -32,20 +33,26 @@ object HtmlLinkParser {
             val label = text.replace(Regex("\\s+"), " ").trim().take(300)
             val existing = found[clean]
             found[clean] = when {
-                existing == null -> RawLink(clean, label, downloadAttr, media, image, embed)
+                existing == null -> RawLink(clean, label, downloadAttr, media, image, embed, adContext)
                 existing.text.isBlank() && label.isNotBlank() -> existing.copy(text = label)
                 else -> existing.copy(
                     downloadAttr = existing.downloadAttr || downloadAttr,
                     media = existing.media || media,
                     image = existing.image || image,
                     embed = existing.embed || embed,
+                    adContext = existing.adContext || adContext,
                 )
             }
         }
 
         doc.select("a[href], area[href]").forEach { el ->
             val text = el.text().ifBlank { el.attr("title") }.ifBlank { el.attr("aria-label") }
-            add(el.attr("href"), text, downloadAttr = el.hasAttr("download"))
+            add(
+                el.attr("href"),
+                text,
+                downloadAttr = el.hasAttr("download"),
+                adContext = inAdContainer(el),
+            )
         }
 
         doc.select(URL_ATTRS.joinToString(", ") { "[$it]" }).forEach { el ->
@@ -64,7 +71,13 @@ object HtmlLinkParser {
         }
         doc.select("iframe[src], embed[src]").forEach { el ->
             val text = el.attr("title").ifBlank { el.attr("aria-label") }
-            add(el.attr("src"), text, media = true, embed = true)
+            add(
+                el.attr("src"),
+                text,
+                media = true,
+                embed = true,
+                adContext = inAdContainer(el) || LinkFilter.isAdOrTracking(el.attr("src")),
+            )
         }
 
         // 음원 요소는 동영상이 아니므로 일반 링크로만 둡니다(기타).
@@ -96,6 +109,28 @@ object HtmlLinkParser {
         }
 
         return found.values.toList()
+    }
+
+    /** 광고 슬롯·스폰서 상자 안의 요소인지(class/id 단어·data 속성 기준). */
+    private fun inAdContainer(el: org.jsoup.nodes.Element): Boolean {
+        var node: org.jsoup.nodes.Element? = el
+        var depth = 0
+        val tokens = setOf(
+            "adsbygoogle", "adslot", "ad-slot", "ad_slot", "ad-banner", "adbanner",
+            "advertisement", "advert", "ad-container", "ad_container", "adwrap", "ad-wrap",
+            "sponsor", "sponsored", "promoted",
+        )
+        while (node != null && depth < 6) {
+            val words = (node.className() + " " + node.id()).lowercase(java.util.Locale.ROOT)
+                .split(Regex("[^a-z0-9_-]+"))
+            if (words.any { it in tokens }) return true
+            if (node.hasAttr("data-ad") || node.hasAttr("data-ad-slot")) return true
+            val aria = node.attr("aria-label").lowercase(java.util.Locale.ROOT)
+            if (aria.contains("광고") || aria.contains("advertisement")) return true
+            node = node.parent()
+            depth++
+        }
+        return false
     }
 
     fun title(html: String): String =

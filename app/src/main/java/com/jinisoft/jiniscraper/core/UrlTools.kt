@@ -13,9 +13,19 @@ import java.util.Locale
  */
 object UrlTools {
 
+    /**
+     * 주소를 알아보는 데 필요 없는 추적 파라미터.
+     *
+     * 실제 콘텐츠를 가리키는 파라미터(`id`, `no`, `page`, `wr_id`, `articleId`, `v` …)는
+     * 여기에 넣지 않습니다 — 지우면 서로 다른 글이 같은 주소가 되어 버립니다.
+     */
     private val TRACKING_PARAMS = setOf(
-        "gclid", "gclsrc", "dclid", "fbclid", "msclkid", "yclid", "igshid",
-        "mc_cid", "mc_eid", "ref", "referrer", "spm", "scid", "trk",
+        "gclid", "gclsrc", "dclid", "gbraid", "wbraid", "gad_source",
+        "fbclid", "msclkid", "yclid", "igshid", "twclid", "ttclid",
+        "mc_cid", "mc_eid", "mkt_tok", "_ga", "_gl",
+        "ref", "referrer", "spm", "scid", "trk", "trk_contact", "trk_msg",
+        "cmpid", "campaignid", "adgroupid", "keyword", "matchtype",
+        "vero_id", "vero_conv", "oly_anon_id", "oly_enc_id", "s_kwcid",
     )
 
     private val FULL_URL_PARAMS = listOf(
@@ -86,18 +96,42 @@ object UrlTools {
         return absolute.takeIf { isHttp(it) }
     }
 
-    /** 비교·중복 제거용으로 정리한 URL(조각과 추적 파라미터 제거). */
+    /**
+     * 비교·중복 제거용으로 정리한 URL.
+     *
+     * - 호스트는 소문자, 끝점(`.`) 제거
+     * - 조각(`#...`) 제거
+     * - 기본 포트(`:80`·`:443`) 제거 — 다른 포트는 그대로 둡니다
+     * - 경로는 빈 값을 `/` 로, 끝 슬래시는 하나로 통일(`/board/` = `/board`)
+     * - 추적 파라미터만 제거하고, 콘텐츠 식별 파라미터는 그대로 둡니다
+     * - 인코딩은 원문 그대로 유지해 `+`·`%2F` 같은 값이 바뀌지 않게 합니다
+     * - `http` 와 `https` 는 서로 다른 페이지일 수 있으므로 구분합니다
+     */
     fun normalize(url: String): String {
-        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return url.trim()
+        val trimmed = url.trim()
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return trimmed
         val scheme = (uri.scheme ?: "https").lowercase(Locale.ROOT)
-        val host = uri.host?.lowercase(Locale.ROOT) ?: return url.trim()
-        val port = if (uri.port == -1 || uri.port == 80 || uri.port == 443) "" else ":${uri.port}"
-        val path = uri.path.orEmpty()
+        val host = uri.host?.lowercase(Locale.ROOT)?.removeSuffix(".") ?: return trimmed
+        if (host.isEmpty()) return trimmed
+        val port = when {
+            uri.port == -1 -> ""
+            (scheme == "http" && uri.port == 80) || (scheme == "https" && uri.port == 443) -> ""
+            else -> ":${uri.port}"
+        }
+        val path = normalizePath(uri.rawPath ?: uri.path.orEmpty())
         val kept = queryPairs(uri.rawQuery)
             .filterNot { (key, _) -> isTrackingParam(key) }
         val query = if (kept.isEmpty()) "" else
             "?" + kept.joinToString("&") { (k, v) -> if (v.isEmpty()) encode(k) else "${encode(k)}=${encode(v)}" }
         return "$scheme://$host$port$path$query"
+    }
+
+    /** 빈 경로는 `/`, 끝 슬래시는 하나로 정리합니다(루트 `/` 는 그대로). */
+    private fun normalizePath(rawPath: String): String {
+        var path = rawPath.ifBlank { "/" }
+        if (!path.startsWith("/")) path = "/$path"
+        while (path.length > 1 && path.endsWith("/")) path = path.dropLast(1)
+        return path
     }
 
     fun host(url: String): String =

@@ -8,6 +8,12 @@ interface PageSource {
     val hasDynamic: Boolean
     suspend fun staticFetch(url: String): PageContent
     suspend fun dynamicFetch(url: String): PageContent
+
+    /**
+     * 주소의 응답 Content-Type 만 가볍게 확인합니다(확장자가 없는 다운로드 주소 판별용).
+     * 확인할 수 없으면 null — 이때는 주소 모양만으로 판단합니다.
+     */
+    suspend fun probeContentType(url: String): String? = null
 }
 
 /**
@@ -15,12 +21,13 @@ interface PageSource {
  *
  * - 검색 프리셋에서 쉼표로 나뉜 키워드 그룹은 그룹마다 검색 주소를 만들어 차례로 모읍니다.
  * - 대상 페이지(깊이 1)에서 링크를 모으고, 지정한 깊이까지 한 단계씩 들어가며
- *   다운로드·동영상·뉴스 링크를 찾습니다. `visited`로 중복 방문·무한 반복을 막습니다.
- * - 페이지 사이에는 사람처럼 랜덤 대기(기본 0.8~2.0초)를 둡니다.
+ *   다운로드·동영상·뉴스·사진 링크를 찾습니다. `visited`로 중복 방문·무한 반복을 막습니다.
+ * - 페이지 사이에는 사람처럼 랜덤 대기(기본 0.8~2.0초)를 두고, 같은 도메인에는 최소 간격을 지킵니다.
  * - 캡차·Cloudflare·403/429 같은 '사람 확인' 화면을 만나면 그 자리에서 멈추고
  *   [ScrapeResume]을 들려 돌려줍니다. 확인이 끝나면 멈춘 지점부터 이어집니다.
  * - 페이지를 하나 살펴볼 때마다 [ScrapeResult]를 조각조각 내보내([onPartial])
  *   화면에서 진행 중에도 결과를 볼 수 있게 합니다.
+ * - 살펴본 페이지는 [PageRecord]로 넘겨([onPage]) 페이지 단위 DB에 중복 없이 쌓습니다.
  */
 class ScrapeCoordinator(
     private val source: PageSource,
@@ -28,7 +35,15 @@ class ScrapeCoordinator(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val sleeper: suspend (Long) -> Unit = { delay(it) },
     private val delayPicker: () -> Long = { Politeness.nextDelay() },
+    private val onPage: ((PageRecord) -> Unit)? = null,
 ) {
+
+    /** 같은 도메인에 마지막으로 요청한 시각(간격 제한용). */
+    private val lastHitByHost = HashMap<String, Long>()
+
+    /** Content-Type 확인 결과 캐시(같은 주소를 두 번 확인하지 않음). */
+    private val contentTypeCache = HashMap<String, String?>()
+    private var contentTypeProbes = 0
 
     suspend fun run(
         request: ScrapeRequest,
@@ -48,7 +63,7 @@ class ScrapeCoordinator(
             return ScrapeOutcome.Failed("검색할 키워드를 넣어 주세요.")
         }
 
-        val maxDepth = if (!options.followSearchLinks) 1 else request.maxDepth.coerceIn(1, 5)
+        val maxDepth = if (!options.followSearchLinks) 1 else ScrapeLimits.clampDepth(request.maxDepth)
         val targetCount = if (request.targetCount > 0) request.targetCount else options.targetCount
 
         var state = resume ?: ScrapeResume(
@@ -88,7 +103,13 @@ class ScrapeCoordinator(
             }
             if (page.statusCode >= 400) {
                 // 이 검색은 열리지 않았으니 다음 루트로 넘어갑니다.
-                state = state.copy(rootIndex = state.rootIndex + 1, blockedUrl = null)
+                recordFailed(root, parentUrl = "", depth = 1, title = "")
+                state = state.copy(
+                    rootIndex = state.rootIndex + 1,
+                    blockedUrl = null,
+                    pagesVisited = state.pagesVisited + 1,
+                    failedCount = state.failedCount + 1,
+                )
                 continue
             }
 
@@ -103,11 +124,16 @@ class ScrapeCoordinator(
 
             // 메인(루트) 페이지를 먼저 끝까지 분석합니다 — 링크를 모두 분류(뉴스·동영상·다운로드·사진·기타)해
             // 결과와 건수를 이 단계에서 완성한 뒤에야 상세 페이지로 넘어갑니다.
+            val serp = isSearchRoot(request, root)
+            val pageLinks = enrichFiles(page.linksOrParse())
             val children = collectChildren(
                 page = page,
                 request = request,
                 filterByKeyword = request.targetKind == TargetKind.URL,
-                serp = isSearchRoot(request, root),
+                serp = serp,
+                parentUrl = page.finalUrl.ifBlank { root },
+                childDepth = 2,
+                pageLinks = pageLinks,
             )
             val group = extractGroup(
                 page = page,
@@ -116,18 +142,30 @@ class ScrapeCoordinator(
                 url = root,
                 remainingBudget = (options.maxDownloadsTotal - state.totalFiles).coerceAtLeast(0),
                 excludeFromOther = children.urls,
-                serp = isSearchRoot(request, root),
+                serp = serp,
+                pageLinks = pageLinks,
             )
 
             val visited = state.visited.toMutableSet()
             visited.add(UrlTools.normalize(root))
             val queue = ArrayDeque(state.queue)
             children.links.forEach { child ->
-                if (state.done.size + queue.size < MAX_NODES && visited.add(child.url)) {
-                    queue.addLast(QueueItem(child.url, child.title, depth = 2))
+                if (ScrapeLimits.withinUrlBudget(queue.size, state.done.size) && visited.add(child.url)) {
+                    queue.addLast(
+                        QueueItem(
+                            url = child.url,
+                            title = child.title,
+                            depth = 2,
+                            parentUrl = page.finalUrl.ifBlank { root },
+                            discoveredFrom = page.finalUrl.ifBlank { root },
+                            snippet = child.snippet,
+                            source = child.source,
+                        ),
+                    )
                 }
             }
 
+            recordPage(page, parentUrl = "", depth = 1, group = group)
             state = state.copy(
                 queue = queue.toList(),
                 done = if (group.links.isEmpty()) state.done else state.done + group,
@@ -137,6 +175,9 @@ class ScrapeCoordinator(
                 duplicatesSkipped = state.duplicatesSkipped + children.duplicatesSkipped,
                 rootIndex = state.rootIndex + 1,
                 blockedUrl = null,
+                pagesVisited = state.pagesVisited + 1,
+                contentCount = state.contentCount + contentIncrement(page),
+                searchResults = state.searchResults + if (serp) children.links.size else 0,
             )
             onPartial(partialResult(request, state, started))
             if (targetCount > 0 && state.totalFiles >= targetCount) break
@@ -168,6 +209,9 @@ class ScrapeCoordinator(
         var totalFiles = state.totalFiles
         var adSkipped = state.adSkipped
         var duplicatesSkipped = state.duplicatesSkipped
+        var pagesVisited = state.pagesVisited
+        var contentCount = state.contentCount
+        var failedCount = state.failedCount
         var processed = 0
         var targetReached = false
 
@@ -184,17 +228,22 @@ class ScrapeCoordinator(
                     done.size + queue.size,
                 ),
             )
-            if (processed > 0) sleeper(delayPicker())
+            if (processed > 0) sleeper(nextDelayFor(item.url))
             processed++
+            pagesVisited++
 
             val preferDynamic = request.manualVerified && state.blockedUrl == item.url
             val page = fetchQuietly(item.url, request, preferDynamic)
 
             val group: SearchLink = if (page == null) {
+                failedCount++
+                recordFailed(item.url, item.parentUrl, item.depth, item.title)
                 SearchLink(
                     title = item.title.ifBlank { UrlTools.host(item.url) },
                     url = item.url,
                     note = "페이지를 열지 못했습니다",
+                    parentUrl = item.parentUrl,
+                    depth = item.depth,
                 )
             } else {
                 val reason = PageHeuristics.blockReason(page)
@@ -211,23 +260,34 @@ class ScrapeCoordinator(
                             duplicatesSkipped = duplicatesSkipped,
                             targetReady = true,
                             blockedUrl = item.url,
+                            pagesVisited = pagesVisited,
+                            contentCount = contentCount,
+                            failedCount = failedCount,
                         ),
                     )
                 }
                 if (page.statusCode >= 400) {
+                    failedCount++
+                    recordFailed(item.url, item.parentUrl, item.depth, item.title)
                     SearchLink(
                         title = item.title.ifBlank { UrlTools.host(item.url) },
                         url = item.url,
                         note = "페이지를 열지 못했습니다 (HTTP ${page.statusCode})",
+                        parentUrl = item.parentUrl,
+                        depth = item.depth,
                     )
                 } else {
                     // 이 페이지의 링크를 먼저 모두 분류한 뒤에야 더 깊은 페이지로 넘어갑니다.
+                    val pageLinks = enrichFiles(page.linksOrParse())
                     val children = if (item.depth < maxDepth) {
                         collectChildren(
                             page = page,
                             request = request,
                             filterByKeyword = request.targetKind == TargetKind.URL || item.depth >= 2,
                             serp = isSearchRoot(request, item.url),
+                            parentUrl = page.finalUrl.ifBlank { item.url },
+                            childDepth = item.depth + 1,
+                            pageLinks = pageLinks,
                         )
                     } else {
                         null
@@ -244,12 +304,27 @@ class ScrapeCoordinator(
                         remainingBudget = (options.maxDownloadsTotal - totalFiles).coerceAtLeast(0),
                         excludeFromOther = children?.urls ?: emptySet(),
                         serp = isSearchRoot(request, item.url),
+                        pageLinks = pageLinks,
+                        parentUrl = item.parentUrl,
+                        depth = item.depth,
                     )
                     totalFiles += extracted.countedLinks.size
+                    contentCount += contentIncrement(page)
+                    recordPage(page, parentUrl = item.parentUrl, depth = item.depth, group = extracted)
 
                     children?.links?.forEach { child ->
-                        if (done.size + queue.size < MAX_NODES && visited.add(child.url)) {
-                            queue.addLast(QueueItem(child.url, child.title, item.depth + 1))
+                        if (ScrapeLimits.withinUrlBudget(queue.size, done.size) && visited.add(child.url)) {
+                            queue.addLast(
+                                QueueItem(
+                                    url = child.url,
+                                    title = child.title,
+                                    depth = item.depth + 1,
+                                    parentUrl = page.finalUrl.ifBlank { item.url },
+                                    discoveredFrom = page.finalUrl.ifBlank { item.url },
+                                    snippet = child.snippet,
+                                    source = child.source,
+                                ),
+                            )
                         }
                     }
                     extracted
@@ -268,6 +343,9 @@ class ScrapeCoordinator(
                 adSkipped = adSkipped,
                 duplicatesSkipped = duplicatesSkipped,
                 targetReady = true,
+                pagesVisited = pagesVisited,
+                contentCount = contentCount,
+                failedCount = failedCount,
             )
             onPartial(partialResult(request, snapshot, started))
             if (reached) {
@@ -284,6 +362,9 @@ class ScrapeCoordinator(
             adSkipped = adSkipped,
             duplicatesSkipped = duplicatesSkipped,
             targetReady = true,
+            pagesVisited = pagesVisited,
+            contentCount = contentCount,
+            failedCount = failedCount,
         )
         return finish(
             request = request,
@@ -334,6 +415,10 @@ class ScrapeCoordinator(
                     item.depth > maxDepth -> "탐색 깊이(${maxDepth}단계)까지라 들어가지 않았습니다"
                     else -> null
                 },
+                parentUrl = item.parentUrl,
+                depth = item.depth,
+                snippet = item.snippet,
+                source = item.source,
             )
         }
         val links = state.done + pending
@@ -348,6 +433,7 @@ class ScrapeCoordinator(
             targetReached = targetReached,
             startedAt = started,
             finishedAt = clock(),
+            stats = statsOf(state, links),
         )
         onProgress(
             ScrapeProgress(
@@ -355,7 +441,8 @@ class ScrapeCoordinator(
                 (if (targetReached) "목표 건수 도달 · " else "완료 · ") +
                     "검색 링크 ${result.links.size}개 · 다운로드 ${result.downloadCount}개 · " +
                     "동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개 · " +
-                    "사진 ${result.imageCount}개 · 기타 ${result.otherCount}개 (전체 ${result.fileCount}개)",
+                    "사진 ${result.imageCount}개 · 기타 ${result.otherCount}개 (전체 ${result.fileCount}개)" +
+                    " · " + result.stats.summary(),
                 null,
                 result.fileCount,
                 result.links.size,
@@ -365,17 +452,41 @@ class ScrapeCoordinator(
     }
 
     private fun partialResult(request: ScrapeRequest, state: ScrapeResume, started: Long): ScrapeResult {
-        val pending = state.queue.map { SearchLink(title = it.title.ifBlank { UrlTools.host(it.url) }, url = it.url) }
+        val pending = state.queue.map {
+            SearchLink(
+                title = it.title.ifBlank { UrlTools.host(it.url) },
+                url = it.url,
+                parentUrl = it.parentUrl,
+                depth = it.depth,
+                snippet = it.snippet,
+                source = it.source,
+            )
+        }
+        val links = state.done + pending
         return ScrapeResult(
             targetLabel = state.targetLabel,
             targetUrl = state.targetUrl,
             keyword = request.keyword.trim(),
             mode = request.mode,
-            links = state.done + pending,
+            links = links,
             adSkipped = state.adSkipped,
             duplicatesSkipped = state.duplicatesSkipped,
             startedAt = started,
             finishedAt = clock(),
+            stats = statsOf(state, links),
+        )
+    }
+
+    private fun statsOf(state: ScrapeResume, links: List<SearchLink>): ScrapeStats {
+        val linksFound = links.sumOf { it.links.size }
+        return ScrapeStats(
+            searchResults = state.searchResults,
+            pagesVisited = state.pagesVisited,
+            contentsCollected = state.contentCount,
+            linksFound = linksFound,
+            duplicatesRemoved = state.duplicatesSkipped,
+            failedPages = state.failedCount,
+            adsRemoved = state.adSkipped,
         )
     }
 
@@ -403,12 +514,18 @@ class ScrapeCoordinator(
      * [serp]가 true면 구글 검색 결과 페이지를 수집하는 중입니다. 이때는 광고·트래킹과
      * 순수 구글 내비게이션/정책/계정 링크만 빼고, SNS·뉴스·유튜브·외부 사이트·유용한 구글 결과
      * 카드(금융·지도·플레이 등)는 모두 모읍니다(첫 페이지 결과 누락 방지).
+     *
+     * 검색 결과 카드에서 설명·출처를 함께 얻을 수 있으면 [SearchLink.snippet]·[SearchLink.source]에
+     * 담아 결과 화면에 보여 줍니다.
      */
     private fun collectChildren(
         page: PageContent,
         request: ScrapeRequest,
         filterByKeyword: Boolean,
         serp: Boolean = false,
+        parentUrl: String = "",
+        childDepth: Int = 2,
+        pageLinks: List<RawLink>? = null,
     ): ChildLinks {
         var adSkipped = 0
         var duplicatesSkipped = 0
@@ -417,8 +534,10 @@ class ScrapeCoordinator(
         val candidates = ArrayList<RawLink>()
         // 구글 SERP 첫 페이지 결과가 기본 20개 상한에 중간에 잘리지 않도록 넉넉히 둡니다.
         val cap = if (serp) maxOf(options.maxSearchLinks, SERP_MIN_LINKS) else options.maxSearchLinks
+        val snippets = page.serpSnippets.entries.associate { UrlTools.normalize(it.key) to it.value }
+        val sources = page.serpSources.entries.associate { UrlTools.normalize(it.key) to it.value }
 
-        for (link in page.linksOrParse()) {
+        for (link in pageLinks ?: page.linksOrParse()) {
             val resolved = UrlTools.resolve(base, link.url) ?: link.url
             val unwrapped = UrlTools.unwrap(resolved)
             if (!UrlTools.isHttp(unwrapped)) continue
@@ -456,7 +575,16 @@ class ScrapeCoordinator(
 
         val ranked = LinkRanker.rank(candidates, request.keyword)
         return ChildLinks(
-            links = ranked.map { SearchLink(title = it.text.take(200), url = it.url) },
+            links = ranked.map {
+                SearchLink(
+                    title = it.text.take(200),
+                    url = it.url,
+                    snippet = snippets[it.url],
+                    source = sources[it.url],
+                    parentUrl = parentUrl.ifBlank { page.finalUrl },
+                    depth = childDepth,
+                )
+            },
             adSkipped = adSkipped,
             duplicatesSkipped = duplicatesSkipped,
         )
@@ -479,16 +607,19 @@ class ScrapeCoordinator(
         remainingBudget: Int,
         excludeFromOther: Set<String> = emptySet(),
         serp: Boolean = false,
+        pageLinks: List<RawLink>? = null,
+        parentUrl: String = "",
+        depth: Int = 1,
     ): SearchLink {
-        val pageLinks = page.linksOrParse()
+        val linksForGroup = pageLinks ?: page.linksOrParse()
         val limit = minOf(options.maxDownloadsPerLink, remainingBudget.coerceAtLeast(0))
         val wantAll = request.collectKind == ResultKind.ALL
         val news = if (wantAll || request.collectKind == ResultKind.NEWS) {
-            NewsDetector.extract(pageLinks, url, limit)
+            NewsDetector.extract(linksForGroup, url, limit)
         } else {
             emptyList()
         }
-        val nonNews = pageLinks.filterNot { NewsDetector.isNewsLink(it) }
+        val nonNews = linksForGroup.filterNot { NewsDetector.isNewsLink(it) }
         val videos = if (wantAll || request.collectKind == ResultKind.VIDEO) {
             VideoDetector.extract(nonNews, url, limit)
         } else {
@@ -511,7 +642,7 @@ class ScrapeCoordinator(
         }
         val keyword = request.keyword.trim()
         val filterByKeyword = request.targetKind == TargetKind.URL && keyword.isNotBlank()
-        val otherCandidates = pageLinks
+        val otherCandidates = linksForGroup
             .filterNot { it.image || it.media }
             .filterNot { link -> serp && GoogleSerpFilter.isSerpNoise(link.url) }
             .filterNot { link ->
@@ -530,7 +661,106 @@ class ScrapeCoordinator(
             url = url,
             links = found,
             note = if (found.isEmpty()) "이 페이지에서는 링크를 찾지 못했습니다" else null,
+            parentUrl = parentUrl,
+            depth = depth,
         )
+    }
+
+    /**
+     * 확장자가 없는 '다운로드 모양' 주소 몇 개만 Content-Type 을 확인해,
+     * 서버가 PDF·문서로 내려주면 파일 링크로 승격합니다(페이지당 최대 8개, 실행 전체 40개).
+     */
+    private suspend fun enrichFiles(links: List<RawLink>): List<RawLink> {
+        var perPage = 0
+        return links.map { link ->
+            if (perPage >= ScrapeLimits.MAX_CONTENT_TYPE_PROBES_PER_PAGE ||
+                contentTypeProbes >= ScrapeLimits.MAX_CONTENT_TYPE_PROBES_PER_RUN ||
+                link.image || link.media || link.downloadAttr ||
+                DownloadDetector.isDownloadUrl(link.url) ||
+                !FileTypes.looksLikeDownload(link.url)
+            ) {
+                return@map link
+            }
+            val key = UrlTools.normalize(link.url)
+            val type = if (contentTypeCache.containsKey(key)) {
+                contentTypeCache[key]
+            } else {
+                perPage++
+                contentTypeProbes++
+                val fetched = runCatching { source.probeContentType(link.url) }.getOrNull()
+                contentTypeCache[key] = fetched
+                fetched
+            }
+            if (FileTypes.isFileContentType(type, link.url)) {
+                link.copy(downloadAttr = true)
+            } else {
+                link
+            }
+        }
+    }
+
+    private fun contentIncrement(page: PageContent): Int =
+        if (page.content.isNotBlank() || page.description.isNotBlank() ||
+            page.images.isNotEmpty() || page.headings.isNotEmpty()
+        ) {
+            1
+        } else {
+            0
+        }
+
+    /** 살펴본 페이지를 페이지 단위 DB 로 넘깁니다. */
+    private fun recordPage(page: PageContent, parentUrl: String, depth: Int, group: SearchLink?) {
+        val sink = onPage ?: return
+        val extraFiles = group?.downloads.orEmpty().map { it.url }
+        val extraVideos = group?.videos.orEmpty().map { it.url }
+        val extraImages = group?.images.orEmpty().map { it.url }
+        runCatching {
+            sink(
+                PageRecord.fromPage(
+                    page = page,
+                    parentUrl = parentUrl,
+                    depth = depth,
+                    status = PageRecord.STATUS_OK,
+                    extraImages = extraImages,
+                    extraVideos = extraVideos,
+                    extraFiles = extraFiles,
+                ),
+            )
+        }
+    }
+
+    /** 열지 못한 페이지도 '실패'로 남겨, 어디가 막혔는지 로그에서 볼 수 있게 합니다. */
+    private fun recordFailed(url: String, parentUrl: String, depth: Int, title: String) {
+        val sink = onPage ?: return
+        runCatching {
+            val normalized = UrlTools.normalize(url)
+            sink(
+                PageRecord(
+                    url = normalized,
+                    title = title,
+                    parentUrl = if (parentUrl.isBlank()) "" else UrlTools.normalize(parentUrl),
+                    depth = depth,
+                    domain = UrlTools.host(normalized),
+                    status = PageRecord.STATUS_FAILED,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 같은 도메인에 너무 자주 요청하지 않도록, 마지막 요청 시각과 견줘
+     * 최소 간격([ScrapeLimits.PER_DOMAIN_DELAY_MS])을 지키는 대기 시간을 정합니다.
+     */
+    private fun nextDelayFor(url: String): Long {
+        val base = delayPicker()
+        val host = UrlTools.host(url)
+        if (host.isBlank()) return base
+        val now = clock()
+        val last = lastHitByHost[host]
+        lastHitByHost[host] = now
+        if (last == null) return base
+        val remaining = ScrapeLimits.PER_DOMAIN_DELAY_MS - (now - last)
+        return if (remaining > 0) maxOf(base, remaining) else base
     }
 
     private suspend fun fetchPage(
@@ -604,10 +834,10 @@ class ScrapeCoordinator(
     }
 
     companion object {
-        /** 한 번의 스크랩에서 열어 볼 페이지 수 상한(큐 폭주 방지). */
-        const val MAX_NODES = 300
-
         /** 구글 검색 첫 페이지 결과를 중간에 잘라 버리지 않기 위한 최소 상한. */
         const val SERP_MIN_LINKS = 40
+
+        /** 예전 이름 호환 — URL 상한은 [ScrapeLimits.MAX_URL_COUNT] 를 씁니다. */
+        const val MAX_NODES = ScrapeLimits.MAX_URL_COUNT
     }
 }
