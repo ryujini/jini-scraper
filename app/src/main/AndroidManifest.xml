@@ -41,7 +41,7 @@
         </activity>
 
         <service
-            android:name=".service.ScraperForegroundService"
+            android:name=".service.FichierForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

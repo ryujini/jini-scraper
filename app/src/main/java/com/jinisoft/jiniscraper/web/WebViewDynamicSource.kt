@@ -120,6 +120,7 @@ class WebViewDynamicSource(private val context: Context) {
         timeoutMs: Long = ScrapeLimits.MAX_LOAD_WAIT_MS,
         targetLinks: Int = 0,
         onProgress: ((FetchProgress) -> Unit)? = null,
+        referer: String? = null,
     ): PageContent = withContext(Dispatchers.Main) {
         if (!ExternalNetwork.isAllowed()) throw ScrapeException(ExternalNetwork.BLOCKED_MESSAGE)
         val view = webView ?: throw ScrapeException(
@@ -130,7 +131,7 @@ class WebViewDynamicSource(private val context: Context) {
         var page: PageContent? = null
         while (page == null) {
             onProgress?.invoke(FetchProgress(FetchStage.LOADING))
-            loadAndWait(view, url, timeoutMs)
+            loadAndWait(view, url, timeoutMs, referer)
             // 구글 /sorry/·동의 화면은 정해진 시간을 다 기다리지 않고 바로 사람 확인으로 넘깁니다.
             earlyChallengeUrl?.let { blockedUrl ->
                 return@withContext PageContent(finalUrl = blockedUrl, textSample = "", statusCode = 200)
@@ -194,7 +195,12 @@ class WebViewDynamicSource(private val context: Context) {
         }
     }
 
-    private suspend fun loadAndWait(view: WebView, url: String, timeoutMs: Long) {
+    private suspend fun loadAndWait(
+        view: WebView,
+        url: String,
+        timeoutMs: Long,
+        referer: String? = null,
+    ) {
         val gate = CompletableDeferred<Unit>()
         mainFrameStatus = 200
         earlyChallengeUrl = null
@@ -245,7 +251,11 @@ class WebViewDynamicSource(private val context: Context) {
                 }
             }
         }
-        view.loadUrl(url)
+        if (referer.isNullOrBlank()) {
+            view.loadUrl(url)
+        } else {
+            view.loadUrl(url, mapOf("Referer" to referer))
+        }
         val finished = withTimeoutOrNull(timeoutMs) { gate.await() }
         if (finished == null) {
             view.stopLoading()

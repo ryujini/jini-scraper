@@ -38,13 +38,13 @@ class OkHttpStaticSource(
         .callTimeout(6, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetch(url: String): PageContent = withContext(Dispatchers.IO) {
+    suspend fun fetch(url: String, referer: String? = null): PageContent = withContext(Dispatchers.IO) {
         // 설정에서 외부 인터넷을 끄면 정적 엔진도 아무 데도 접속하지 않습니다.
         if (!ExternalNetwork.isAllowed()) throw ScrapeException(ExternalNetwork.BLOCKED_MESSAGE)
         var lastError: IOException? = null
         repeat(2) { attempt ->
             try {
-                return@withContext retryNaverWithDesktop(url, request(url))
+                return@withContext retryNaverWithDesktop(url, request(url, referer = referer))
             } catch (e: IOException) {
                 lastError = e
                 if (attempt == 0) Thread.sleep(400)
@@ -104,7 +104,7 @@ class OkHttpStaticSource(
         }
     }
 
-    private fun request(url: String, userAgent: String = USER_AGENT): PageContent {
+    private fun request(url: String, userAgent: String = USER_AGENT, referer: String? = null): PageContent {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
@@ -112,6 +112,7 @@ class OkHttpStaticSource(
             .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
             .header("Cache-Control", "no-cache")
 
+        if (!referer.isNullOrBlank()) builder.header("Referer", referer)
         cookie(url)?.let { builder.header("Cookie", it) }
 
         client.newCall(builder.build()).execute().use { response ->
