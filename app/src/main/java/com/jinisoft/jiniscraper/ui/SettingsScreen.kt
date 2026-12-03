@@ -43,10 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jinisoft.jiniscraper.BuildConfig
 import com.jinisoft.jiniscraper.data.ExternalNetwork
-import com.jinisoft.jiniscraper.data.ScrapeSettingsSpec
 import com.jinisoft.jiniscraper.data.SettingsStore
 import com.jinisoft.jiniscraper.data.ThemeMode
-import com.jinisoft.jiniscraper.scraper.ScrapeCenter
 import com.jinisoft.jiniscraper.ui.theme.JiniColors
 import com.jinisoft.jiniscraper.update.InstallOutcome
 import com.jinisoft.jiniscraper.update.UpdateManager
@@ -74,8 +72,6 @@ fun SettingsScreen(
     var downloadedFile by remember { mutableStateOf<File?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
 
-    var maxLinks by remember { mutableStateOf(store.maxSearchLinks()) }
-    var followLinks by remember { mutableStateOf(store.followLinks()) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -93,7 +89,7 @@ fun SettingsScreen(
 
         item {
             SectionCard(title = "앱 정보") {
-                Text("지니스크랩", style = MaterialTheme.typography.titleMedium)
+                Text("지니스크랩 · 1fichier 주소 추출", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "현재 버전 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -108,7 +104,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "해당 검색 결과는 서버에 저장하지 않습니다.",
+                    text = "모은 1fichier 주소는 이 기기 안에만 저장하고 서버로 보내지 않습니다.",
                     style = MaterialTheme.typography.bodySmall,
                     color = JiniColors.Mint,
                 )
@@ -140,8 +136,8 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("외부 인터넷 연결 허용", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "끄면 스크랩·검색·업데이트 확인을 비롯한 모든 바깥 연결을 막습니다. " +
-                                "저장된 결과 보기, 테마 변경, 주소 목록 관리는 그대로 됩니다.",
+                            "끄면 주소 추출·업데이트 확인을 비롯한 모든 바깥 연결을 막습니다. " +
+                                "저장된 결과 보기와 테마 변경은 그대로 됩니다.",
                             style = MaterialTheme.typography.bodySmall,
                             color = JiniColors.Muted,
                         )
@@ -354,50 +350,9 @@ fun SettingsScreen(
         }
 
         item {
-            SectionCard(title = "스크랩 기본값") {
-                Text("한 번에 살펴볼 검색 링크 수", style = MaterialTheme.typography.labelMedium, color = JiniColors.Muted)
-                Spacer(Modifier.height(6.dp))
-                SegmentedRow(
-                    options = ScrapeSettingsSpec.MAX_LINK_OPTIONS.map { it to "${it}개" },
-                    selected = maxLinks,
-                    onSelect = {
-                        maxLinks = it
-                        store.setMaxSearchLinks(it)
-                        ScrapeCenter.updateOptions(store.scrapeOptions())
-                    },
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("검색 링크 내부까지 들어가기", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "다운로드 링크까지 찾을지 정합니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = JiniColors.Muted,
-                        )
-                    }
-                    androidx.compose.material3.Switch(
-                        checked = followLinks,
-                        onCheckedChange = {
-                            followLinks = it
-                            store.setFollowLinks(it)
-                            ScrapeCenter.updateOptions(store.scrapeOptions())
-                        },
-                        colors = androidx.compose.material3.SwitchDefaults.colors(
-                            checkedThumbColor = JiniColors.OnMint,
-                            checkedTrackColor = JiniColors.Mint,
-                            uncheckedThumbColor = JiniColors.Muted,
-                            uncheckedTrackColor = JiniColors.SurfaceHigh,
-                        ),
-                    )
-                }
-            }
-        }
-
-        item {
             SectionCard(title = "알림과 백그라운드") {
                 Text(
-                    "스크랩이 시작되면 상태바에 진행 상황이 뜨고, 알림의 '중지' 버튼으로 멈출 수 있습니다. " +
+                    "추출이 시작되면 상태바에 진행 상황(확인 항목·1fichier 개수)이 뜨고, 알림의 '중지' 버튼으로 멈출 수 있습니다. " +
                         "앱을 내리거나 화면을 꺼도 작업은 끝까지 이어집니다.",
                     style = MaterialTheme.typography.bodySmall,
                     color = JiniColors.Muted,
