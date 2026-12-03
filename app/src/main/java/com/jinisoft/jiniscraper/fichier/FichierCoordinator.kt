@@ -30,6 +30,8 @@ interface FichierPageSource {
  * 3. **항목 하나가 끝날 때마다 바로바로** [onUpdate] 로 결과를 내보냅니다(모아 두었다가 한 번에 주지 않음).
  * 4. 사람 확인(캡차·Cloudflare) 화면을 만나면 그 항목만 [ItemStatus.MANUAL] 로 표시하고
  *    다음 항목으로 계속 진행합니다 — 무한 대기하지 않습니다.
+ * 5. 한 페이지의 글을 다 봤는데 **건수(`maxItems`)가 모자라면 다음 페이지로 자동으로** 넘어갑니다.
+ *    건수를 비워 두면 다음 페이지 링크가 없을 때까지 끝까지 이어 갑니다(같은 페이지는 다시 열지 않음).
  */
 class FichierCoordinator(
     private val source: FichierPageSource,
@@ -52,95 +54,159 @@ class FichierCoordinator(
         onUpdate: (List<FichierItem>, FichierProgress) -> Unit,
     ): RunResult {
         val searchUrl = FichierSearchUrl.build(request.address, request.keyword)
-        val initialProgress = FichierProgress(stage = "목록을 불러오는 중")
-        onUpdate(emptyList(), initialProgress)
+        val maxItems = request.maxItems?.takeIf { it > 0 }?.coerceAtMost(FichierRequest.MAX_ITEMS_LIMIT)
+        var progress = FichierProgress(stage = "목록을 불러오는 중", itemsTotal = maxItems ?: 0)
+        onUpdate(emptyList(), progress)
 
-        val listPage = try {
-            source.fetch(searchUrl, FichierFetch.AUTO, referer = null)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            return RunResult(
-                items = emptyList(),
-                failed = true,
-                message = "목록 페이지를 열지 못했습니다: " + (e.message ?: "알 수 없는 오류"),
+        val items = ArrayList<FichierItem>()
+        val seenDetails = LinkedHashSet<String>()
+        val visitedPages = LinkedHashSet<String>()
+        var pageUrl: String? = searchUrl
+        var pageNumber = 0
+        var resolvedCount = 0
+        var message: String? = null
+
+        while (pageUrl != null) {
+            currentCoroutineContext().ensureActive()
+            if (!visitedPages.add(Pagination.key(pageUrl))) break
+            pageNumber++
+            val firstPage = pageNumber == 1
+            progress = progress.copy(
+                stage = if (firstPage) "목록을 불러오는 중" else "${pageNumber}페이지 목록을 불러오는 중",
+                page = pageNumber,
+                itemsTotal = maxItems ?: items.size,
             )
-        }
+            if (!firstPage) onUpdate(items.toList(), progress)
 
-        PageHeuristics.blockReason(listPage)?.let { reason ->
-            return RunResult(
-                items = emptyList(),
-                failed = true,
-                message = "목록 페이지에서 사람 확인이 필요합니다 · $reason\n" +
-                    "아래 주소를 브라우저에서 한 번 열어 확인한 뒤 다시 시작해 주세요.\n$searchUrl",
-            )
-        }
-
-        val limit = request.maxItems.coerceIn(1, 100)
-        var entries = when {
-            !listPage.html.isNullOrBlank() -> ListPageParser.parse(listPage.html, listPage.finalUrl, limit)
-            else -> ListPageParser.parseLinks(listPage.linksOrParse(), listPage.finalUrl, limit)
-        }
-        // 정적 HTML 에 목록이 없으면(자바스크립트로 그리는 목록) WebView 로 한 번 더 읽습니다.
-        if (entries.isEmpty() && source.hasDynamic) {
-            val rendered = try {
-                source.fetch(searchUrl, FichierFetch.DYNAMIC, referer = null)
+            val listPage = try {
+                source.fetch(pageUrl, FichierFetch.AUTO, referer = if (firstPage) null else pageUrl)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                null
+                if (items.isEmpty()) {
+                    return RunResult(
+                        items = emptyList(),
+                        failed = true,
+                        message = "목록 페이지를 열지 못했습니다: " + (e.message ?: "알 수 없는 오류"),
+                    )
+                }
+                message = "${pageNumber}페이지를 열지 못해 여기서 마쳤습니다"
+                break
             }
-            if (rendered != null && PageHeuristics.blockReason(rendered) == null) {
-                entries = ListPageParser.parseLinks(rendered.linksOrParse(), rendered.finalUrl, limit)
+
+            PageHeuristics.blockReason(listPage)?.let { reason ->
+                if (items.isEmpty()) {
+                    return RunResult(
+                        items = emptyList(),
+                        failed = true,
+                        message = "목록 페이지에서 사람 확인이 필요합니다 · $reason\n" +
+                            "아래 주소를 브라우저에서 한 번 열어 확인한 뒤 다시 시작해 주세요.\n$searchUrl",
+                    )
+                }
+                message = "${pageNumber}페이지에서 사람 확인이 필요해 여기서 마쳤습니다"
+                return RunResult(items = items.toList(), message = message)
             }
-        }
-        if (entries.isEmpty()) {
-            return RunResult(
-                items = emptyList(),
-                failed = true,
-                message = "목록에서 글을 찾지 못했습니다. 주소와 검색어를 확인해 주세요.\n$searchUrl",
-            )
-        }
 
-        val items = entries.map { FichierItem(title = it.title, detailUrl = it.url) }.toMutableList()
-        var progress = FichierProgress(stage = "목록에서 ${items.size}개 항목을 찾았습니다", itemsTotal = items.size)
-        onUpdate(items.toList(), progress)
+            var entries = parseEntries(listPage, FichierRequest.PAGE_ITEM_LIMIT)
+            // 정적 HTML 에 목록이 없으면(자바스크립트로 그리는 목록) WebView 로 한 번 더 읽습니다.
+            if (entries.isEmpty() && source.hasDynamic && firstPage) {
+                val rendered = try {
+                    source.fetch(pageUrl, FichierFetch.DYNAMIC, referer = null)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    null
+                }
+                if (rendered != null && PageHeuristics.blockReason(rendered) == null) {
+                    entries = ListPageParser.parseLinks(
+                        rendered.linksOrParse(),
+                        rendered.finalUrl,
+                        FichierRequest.PAGE_ITEM_LIMIT,
+                    )
+                }
+            }
 
-        items.indices.forEach { index ->
-            currentCoroutineContext().ensureActive()
-            val item = items[index]
-            progress = progress.copy(
-                stage = "상세 페이지 확인 중",
-                currentTitle = item.title,
-                currentUrl = item.detailUrl,
-                linksFound = items.sumOf { it.links.size },
-            )
-            items[index] = item.copy(status = ItemStatus.RUNNING, note = null)
-            onUpdate(items.toList(), progress)
-
-            val resolved = resolveItem(item, referer = searchUrl) { current ->
-                // 항목 하나를 확인하는 도중에도 찾은 주소를 바로 화면에 올립니다.
-                items[index] = current
-                onUpdate(
-                    items.toList(),
-                    progress.copy(linksFound = items.sumOf { it.links.size }),
+            if (firstPage && entries.isEmpty()) {
+                return RunResult(
+                    items = emptyList(),
+                    failed = true,
+                    message = "목록에서 글을 찾지 못했습니다. 주소와 검색어를 확인해 주세요.\n$searchUrl",
                 )
             }
-            items[index] = resolved
-            progress = progress.copy(
-                itemsDone = items.count { it.status != ItemStatus.PENDING && it.status != ItemStatus.RUNNING },
-                linksFound = items.sumOf { it.links.size },
-                stage = "확인 중",
-                currentTitle = item.title,
-            )
-            onUpdate(items.toList(), progress)
 
-            if (index < items.lastIndex) sleeper(delayPicker())
+            val fresh = entries.filter { seenDetails.add(Pagination.key(it.url)) }
+                .let { list ->
+                    // 건수를 넘겨 상세 페이지를 여는 일이 없도록, 남은 자리만큼만 받습니다.
+                    val remaining = maxItems?.minus(items.size) ?: Int.MAX_VALUE
+                    list.take(remaining.coerceAtLeast(0))
+                }
+            if (fresh.isNotEmpty()) {
+                fresh.forEach { items += FichierItem(title = it.title, detailUrl = it.url) }
+                progress = progress.copy(
+                    stage = "${pageNumber}페이지에서 글 ${fresh.size}개를 찾았습니다",
+                    itemsTotal = maxItems ?: items.size,
+                )
+                onUpdate(items.toList(), progress)
+            }
+
+            for (item in fresh) {
+                if (maxItems != null && resolvedCount >= maxItems) break
+                currentCoroutineContext().ensureActive()
+                val index = items.indexOfFirst { it.detailUrl == item.url }
+                if (index < 0) continue
+                val current = items[index]
+                progress = progress.copy(
+                    stage = "상세 페이지 확인 중",
+                    currentTitle = current.title,
+                    currentUrl = current.detailUrl,
+                    linksFound = items.sumOf { it.links.size },
+                    page = pageNumber,
+                )
+                items[index] = current.copy(status = ItemStatus.RUNNING, note = null)
+                onUpdate(items.toList(), progress)
+
+                val resolved = resolveItem(current, referer = searchUrl) { updated ->
+                    // 항목 하나를 확인하는 도중에도 찾은 주소를 바로 화면에 올립니다.
+                    items[index] = updated
+                    onUpdate(
+                        items.toList(),
+                        progress.copy(linksFound = items.sumOf { it.links.size }),
+                    )
+                }
+                items[index] = resolved
+                resolvedCount++
+                progress = progress.copy(
+                    itemsDone = items.count { it.status != ItemStatus.PENDING && it.status != ItemStatus.RUNNING },
+                    linksFound = items.sumOf { it.links.size },
+                    stage = "확인 중",
+                    currentTitle = current.title,
+                )
+                onUpdate(items.toList(), progress)
+
+                if (maxItems == null || resolvedCount < maxItems) sleeper(delayPicker())
+            }
+
+            if (maxItems != null && resolvedCount >= maxItems) break
+            if (fresh.isEmpty() && !firstPage) break
+
+            val next = Pagination.nextUrl(listPage.html, listPage.finalUrl)
+            if (next == null || Pagination.key(next) in visitedPages) break
+            pageUrl = next
         }
 
-        progress = progress.copy(stage = "완료", currentUrl = "", currentTitle = "")
+        // 남은 대기 항목은 '중지'된 것으로 남기지 않고, 확인하지 못한 채 끝났다고 표시합니다.
+        items.forEachIndexed { index, item ->
+            if (item.status == ItemStatus.PENDING) items[index] = item.copy(note = "확인하지 못했습니다")
+        }
+
+        progress = progress.copy(stage = "완료", currentUrl = "", currentTitle = "", itemsDone = items.count { it.status != ItemStatus.PENDING })
         onUpdate(items.toList(), progress)
-        return RunResult(items = items.toList())
+        return RunResult(items = items.toList(), message = message)
+    }
+
+    private fun parseEntries(page: PageContent, limit: Int): List<ListPageParser.Entry> = when {
+        !page.html.isNullOrBlank() -> ListPageParser.parse(page.html, page.finalUrl, limit)
+        else -> ListPageParser.parseLinks(page.linksOrParse(), page.finalUrl, limit)
     }
 
     /** 글 하나를 확인해 1fichier 주소를 모읍니다. */
@@ -153,7 +219,7 @@ class FichierCoordinator(
         val manualUrls = LinkedHashSet<String>()
         val notes = ArrayList<String>()
 
-        var current = item.copy(status = ItemStatus.RUNNING, links = emptyList(), note = null)
+        var current = item.copy(status = ItemStatus.RUNNING, links = emptyList(), note = null, languages = "")
         val detail = tryFetch(item.detailUrl, FichierFetch.AUTO, referer)
         if (detail == null) {
             return current.copy(
@@ -171,11 +237,11 @@ class FichierCoordinator(
         } else {
             val extraction = DetailExtractor.extract(detail)
             extraction.links.forEach { links.putIfAbsent(it.url, it.copy(via = FichierLinks.hostOf(detail.finalUrl))) }
-            current = current.copy(links = links.values.toList())
+            current = current.copy(links = links.values.toList(), languages = extraction.languages)
             onUpdate(current)
 
             followIntermediates(
-                seeds = extraction.intermediates,
+                seeds = extraction.seeds,
                 referer = item.detailUrl,
                 links = links,
                 manualUrls = manualUrls,
@@ -210,54 +276,87 @@ class FichierCoordinator(
         )
     }
 
+    /** 경유 페이지를 따라가며 1fichier 주소를 더 모읍니다. 묶음 제목·버전 설명은 넘겨받아 이어 붙입니다. */
     private suspend fun followIntermediates(
-        seeds: List<String>,
+        seeds: List<DetailExtractor.Seed>,
         referer: String?,
         links: MutableMap<String, FichierLink>,
         manualUrls: MutableSet<String>,
         notes: MutableList<String>,
         onUpdate: () -> Unit,
     ) {
-        val queue = ArrayDeque<Pair<String, Int>>()
+        val queue = ArrayDeque<QueuedPage>()
         val visited = LinkedHashSet<String>()
-        seeds.forEach { url ->
-            if (visited.add(url)) queue += url to 1
+        seeds.forEach { seed ->
+            if (visited.add(seed.url)) {
+                queue += QueuedPage(seed.url, 1, seed.heading, seed.label)
+            }
         }
         var followed = 0
 
         while (queue.isNotEmpty() && followed < MAX_INTERMEDIATES) {
             currentCoroutineContext().ensureActive()
-            val (url, depth) = queue.removeFirst()
+            val queued = queue.removeFirst()
             followed++
-            if (FichierLinks.hostOf(url) in blockedHosts) {
-                manualUrls += url
+            if (FichierLinks.hostOf(queued.url) in blockedHosts) {
+                manualUrls += queued.url
                 continue
             }
-            val page = tryFetch(url, FichierFetch.AUTO, referer)
+            val page = tryFetch(queued.url, FichierFetch.AUTO, referer)
             if (page == null) {
-                notes += "경유 페이지를 열지 못했습니다: " + FichierLinks.hostOf(url)
+                notes += "경유 페이지를 열지 못했습니다: " + FichierLinks.hostOf(queued.url)
                 continue
             }
             val blocked = PageHeuristics.blockReason(page)
             if (blocked != null) {
-                manualUrls += page.finalUrl.ifBlank { url }
+                manualUrls += page.finalUrl.ifBlank { queued.url }
                 notes += blocked
-                blockedHosts += FichierLinks.hostOf(url)
+                blockedHosts += FichierLinks.hostOf(queued.url)
                 continue
             }
             val extraction = DetailExtractor.extract(page)
             val via = FichierLinks.hostOf(page.finalUrl)
             val before = links.size
-            extraction.links.forEach { links.putIfAbsent(it.url, it.copy(via = via)) }
+            extraction.links.forEach { found ->
+                val merged = found.copy(
+                    via = via,
+                    group = found.group.ifBlank { queued.heading },
+                    label = found.label.ifBlank { queued.label },
+                )
+                val existing = links[merged.url]
+                links[merged.url] = when {
+                    existing == null -> merged
+                    existing.group.isBlank() && merged.group.isNotBlank() -> existing.copy(
+                        group = merged.group,
+                        label = existing.label.ifBlank { merged.label },
+                        languages = existing.languages.ifBlank { merged.languages },
+                    )
+                    else -> existing
+                }
+            }
             if (links.size != before) onUpdate()
 
-            if (depth < MAX_DEPTH) {
-                extraction.intermediates.forEach { next ->
-                    if (visited.add(next)) queue += next to (depth + 1)
+            if (queued.depth < MAX_DEPTH) {
+                extraction.seeds.forEach { next ->
+                    if (visited.add(next.url)) {
+                        queue += QueuedPage(
+                            url = next.url,
+                            depth = queued.depth + 1,
+                            heading = next.heading.ifBlank { queued.heading },
+                            label = next.label.ifBlank { queued.label },
+                        )
+                    }
                 }
             }
         }
     }
+
+    private data class QueuedPage(
+        val url: String,
+        val depth: Int,
+        val heading: String,
+        val label: String,
+    )
 
     private suspend fun tryFetch(url: String, prefer: FichierFetch, referer: String?): PageContent? = try {
         source.fetch(url, prefer, referer)

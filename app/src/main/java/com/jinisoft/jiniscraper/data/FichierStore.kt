@@ -33,7 +33,7 @@ class FichierStore(context: Context) {
                     JSONObject()
                         .put("address", request.address)
                         .put("keyword", request.keyword)
-                        .put("maxItems", request.maxItems),
+                        .put("maxItems", request.maxItems ?: JSONObject.NULL),
                 )
             }
             val items = JSONArray()
@@ -44,7 +44,9 @@ class FichierStore(context: Context) {
                         JSONObject()
                             .put("url", link.url)
                             .put("label", link.label)
-                            .put("via", link.via),
+                            .put("via", link.via)
+                            .put("group", link.group)
+                            .put("languages", link.languages),
                     )
                 }
                 items.put(
@@ -54,6 +56,7 @@ class FichierStore(context: Context) {
                         .put("status", item.status.name)
                         .put("note", item.note ?: JSONObject.NULL)
                         .put("manualUrl", item.manualUrl ?: JSONObject.NULL)
+                        .put("languages", item.languages)
                         .put("checkedAt", item.checkedAt)
                         .put("links", links),
                 )
@@ -74,7 +77,7 @@ class FichierStore(context: Context) {
             FichierRequest(
                 address = it.optString("address", FichierRequest.DEFAULT_ADDRESS),
                 keyword = it.optString("keyword", FichierRequest.DEFAULT_KEYWORD),
-                maxItems = it.optInt("maxItems", FichierRequest.DEFAULT_MAX_ITEMS),
+                maxItems = if (it.isNull("maxItems")) null else it.optInt("maxItems", 0).takeIf { value -> value > 0 },
             )
         }
         val items = ArrayList<FichierItem>()
@@ -89,6 +92,8 @@ class FichierStore(context: Context) {
                     url = link.optString("url"),
                     label = link.optString("label"),
                     via = link.optString("via"),
+                    group = link.optString("group"),
+                    languages = link.optString("languages"),
                 )
             }
             items += FichierItem(
@@ -99,6 +104,7 @@ class FichierStore(context: Context) {
                 links = links,
                 note = obj.text("note"),
                 manualUrl = obj.text("manualUrl"),
+                languages = obj.optString("languages"),
                 checkedAt = obj.optLong("checkedAt"),
             )
         }

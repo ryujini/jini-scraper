@@ -2,6 +2,7 @@ package com.jinisoft.jiniscraper
 
 import android.app.Application
 import android.webkit.CookieManager
+import com.jinisoft.jiniscraper.data.CrashLogWriter
 import com.jinisoft.jiniscraper.data.ExternalNetwork
 import com.jinisoft.jiniscraper.data.FichierStore
 import com.jinisoft.jiniscraper.fichier.FichierAndroidSource
@@ -24,6 +25,7 @@ class JiniScraperApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashLogger()
         ExternalNetwork.install(this)
         dynamicSource = WebViewDynamicSource(this)
         FichierNotifications.createChannels(this)
@@ -50,5 +52,23 @@ class JiniScraperApp : Application() {
             },
         )
         FichierCenter.restore(store.load())
+    }
+
+    /**
+     * 지니 앱 공통 규칙 — 예기치 않은 오류가 나면 사용자 조작 없이 바로
+     * `지니오류기록_yyyyMMdd-HHmmss.txt` 를 공개 Downloads 폴더에 남깁니다.
+     * 기록을 남긴 뒤에는 원래 처리(안드로이드 기본 크래시 다이얼로그·앱 종료)를 그대로 이어 갑니다.
+     */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { CrashLogWriter.write(this, thread, error) }
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid())
+                kotlin.system.exitProcess(10)
+            }
+        }
     }
 }

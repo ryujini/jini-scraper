@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jinisoft.jiniscraper.data.ExternalNetwork
+import com.jinisoft.jiniscraper.data.QueryMemory
 import com.jinisoft.jiniscraper.data.SettingsStore
 import com.jinisoft.jiniscraper.data.ThemeMode
 import com.jinisoft.jiniscraper.fichier.FichierCenter
@@ -96,12 +97,29 @@ class MainActivity : ComponentActivity() {
                 var showSettings by rememberSaveable { mutableStateOf(false) }
                 var viewerUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
-                // 입력란 기본값: 지난번에 돌린 조건이 있으면 그대로, 없으면 테스트용 기본값.
+                // 입력란 기본값: 지난번에 돌린 조건이 있으면 그대로, 없으면 기억해 둔 값·테스트용 기본값.
+                val memory = remember { store.lastQuery() }
                 var address by rememberSaveable {
-                    mutableStateOf(state.request?.address ?: FichierRequest.DEFAULT_ADDRESS)
+                    mutableStateOf(
+                        state.request?.address
+                            ?: memory.address.ifBlank { FichierRequest.DEFAULT_ADDRESS },
+                    )
                 }
                 var keyword by rememberSaveable {
-                    mutableStateOf(state.request?.keyword ?: FichierRequest.DEFAULT_KEYWORD)
+                    mutableStateOf(
+                        state.request?.keyword
+                            ?: memory.keyword.ifBlank { FichierRequest.DEFAULT_KEYWORD },
+                    )
+                }
+                var count by rememberSaveable {
+                    mutableStateOf(state.request?.maxItems?.toString() ?: memory.count)
+                }
+                var filter by rememberSaveable { mutableStateOf(memory.filter) }
+
+                LaunchedEffect(address, keyword, count, filter) {
+                    store.setLastQuery(
+                        QueryMemory(address = address, keyword = keyword, count = count, filter = filter),
+                    )
                 }
 
                 val notificationPermission = rememberLauncherForActivityResult(
@@ -178,14 +196,21 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             address = address,
                             keyword = keyword,
+                            count = count,
+                            filter = filter,
                             onAddressChange = { address = it },
                             onKeywordChange = { keyword = it },
+                            onCountChange = { count = it },
+                            onFilterChange = { filter = it },
                             onStart = {
                                 askNotificationPermission()
                                 FichierCenter.start(
                                     FichierRequest(
                                         address = address,
                                         keyword = keyword,
+                                        maxItems = count.trim().toIntOrNull()
+                                            ?.takeIf { it > 0 }
+                                            ?.coerceAtMost(FichierRequest.MAX_ITEMS_LIMIT),
                                     ),
                                 )
                             },

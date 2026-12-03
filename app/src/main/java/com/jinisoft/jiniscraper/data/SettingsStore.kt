@@ -56,6 +56,23 @@ class SettingsStore(context: Context) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
     }
 
+    /** 마지막 조회 조건(주소·검색어·건수·결과 필터) — 앱을 다시 열어도 그대로 채워 둡니다. */
+    fun lastQuery(): QueryMemory = QueryMemory(
+        address = prefs.getString(KEY_ADDRESS, null).orEmpty(),
+        keyword = prefs.getString(KEY_KEYWORD, null).orEmpty(),
+        count = prefs.getString(KEY_COUNT, null).orEmpty(),
+        filter = prefs.getString(KEY_FILTER, null).orEmpty(),
+    )
+
+    fun setLastQuery(query: QueryMemory) {
+        prefs.edit()
+            .putString(KEY_ADDRESS, query.address)
+            .putString(KEY_KEYWORD, query.keyword)
+            .putString(KEY_COUNT, query.count)
+            .putString(KEY_FILTER, query.filter)
+            .apply()
+    }
+
     fun scrapeOptions(): ScrapeOptions = ScrapeOptions(
         followSearchLinks = followLinks(),
         maxSearchLinks = maxSearchLinks(),
@@ -67,5 +84,17 @@ class SettingsStore(context: Context) {
         private const val KEY_FOLLOW_LINKS = "follow_search_links"
         private const val KEY_EXTERNAL_NETWORK = "external_network_allowed"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_ADDRESS = "last_address"
+        private const val KEY_KEYWORD = "last_keyword"
+        private const val KEY_COUNT = "last_count"
+        private const val KEY_FILTER = "last_filter"
     }
 }
+
+/** 마지막으로 쓰던 조회 조건. */
+data class QueryMemory(
+    val address: String = "",
+    val keyword: String = "",
+    val count: String = "",
+    val filter: String = "",
+)

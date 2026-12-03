@@ -29,7 +29,7 @@ object ListPageParser {
         ".post h3 a[href]",
     )
 
-    fun parse(html: String, baseUrl: String, limit: Int = FichierRequest.DEFAULT_MAX_ITEMS): List<Entry> {
+    fun parse(html: String, baseUrl: String, limit: Int = FichierRequest.PAGE_ITEM_LIMIT): List<Entry> {
         if (html.isBlank()) return emptyList()
         val doc = runCatching { Jsoup.parse(html, baseUrl) }.getOrNull() ?: return emptyList()
         val baseHost = FichierLinks.hostOf(baseUrl)
@@ -48,7 +48,7 @@ object ListPageParser {
     fun parseLinks(
         links: List<RawLink>,
         baseUrl: String,
-        limit: Int = FichierRequest.DEFAULT_MAX_ITEMS,
+        limit: Int = FichierRequest.PAGE_ITEM_LIMIT,
     ): List<Entry> {
         val baseHost = FichierLinks.hostOf(baseUrl)
         val found = LinkedHashMap<String, Entry>()
