@@ -37,6 +37,8 @@ data class ScrapeOptions(
     val maxSearchLinks: Int = 20,
     val maxDownloadsPerLink: Int = 30,
     val maxDownloadsTotal: Int = 250,
+    /** 한 페이지에서 '기타'로 남길 일반 링크 수 상한(페이지가 아주 클 때를 대비). */
+    val maxOtherLinksPerPage: Int = 40,
     /** 페이지 사이 랜덤 대기(너무 빠른 연속 요청은 차단을 부르므로) */
     val minDelayMs: Long = Politeness.MIN_DELAY_MS,
     val maxDelayMs: Long = Politeness.MAX_DELAY_MS,
@@ -61,13 +63,20 @@ object Politeness {
     }
 }
 
-/** HTML에서 뽑아낸 링크 하나. [downloadAttr]는 `a[download]` 처럼 다운로드 표시가 붙은 링크, [media]는 video/source/iframe 처럼 영상 요소에서 온 링크. */
+/**
+ * HTML에서 뽑아낸 링크 하나.
+ *
+ * [downloadAttr]는 `a[download]` 처럼 다운로드 표시가 붙은 링크, [media]는 video/source/iframe 처럼
+ * 영상 요소에서 온 링크입니다. [embed]는 그중에서도 iframe/embed 처럼 '남의 화면을 끼워 넣은' 요소로,
+ * 확장자·주소가 영상임을 확인해 주지 않으면 동영상으로 보지 않습니다(지도·위젯·채널 페이지 오분류 방지).
+ */
 data class RawLink(
     val url: String,
     val text: String = "",
     val downloadAttr: Boolean = false,
     val media: Boolean = false,
     val image: Boolean = false,
+    val embed: Boolean = false,
 )
 
 /**
@@ -97,8 +106,13 @@ data class ScrapeProgress(
     enum class Stage { LOADING, COLLECTING, DOWNLOADS, DONE }
 }
 
-/** 링크 종류 — 결과 화면의 콤보(다운로드/동영상/뉴스/사진)가 이 값을 씁니다. */
-enum class LinkKind { DOWNLOAD, VIDEO, NEWS, IMAGE }
+/**
+ * 링크 종류 — 결과 화면의 콤보(다운로드/동영상/뉴스/사진/기타)가 이 값을 씁니다.
+ *
+ * 뉴스·동영상·다운로드·사진 어디에도 해당하지 않는 유효한 일반 링크는 버리지 않고 [OTHER]로 남겨,
+ * 한 페이지에서 찾은 링크를 빠짐없이 세어 볼 수 있게 합니다.
+ */
+enum class LinkKind { DOWNLOAD, VIDEO, NEWS, IMAGE, OTHER }
 
 /** 검색 링크 안에서 찾은 링크(파일 다운로드 또는 동영상). */
 data class DownloadLink(
@@ -119,6 +133,10 @@ data class SearchLink(
     val videos: List<DownloadLink> get() = links.filter { it.kind == LinkKind.VIDEO }
     val news: List<DownloadLink> get() = links.filter { it.kind == LinkKind.NEWS }
     val images: List<DownloadLink> get() = links.filter { it.kind == LinkKind.IMAGE }
+    val others: List<DownloadLink> get() = links.filter { it.kind == LinkKind.OTHER }
+
+    /** 목표 건수·다운로드 예산에 세는 링크(일반 '기타'는 세지 않습니다). */
+    val countedLinks: List<DownloadLink> get() = links.filter { it.kind != LinkKind.OTHER }
 }
 
 /** 스크랩 최종 결과. */
@@ -139,7 +157,10 @@ data class ScrapeResult(
     val videoCount: Int get() = links.sumOf { link -> link.videos.size }
     val newsCount: Int get() = links.sumOf { link -> link.news.size }
     val imageCount: Int get() = links.sumOf { link -> link.images.size }
-    val fileCount: Int get() = downloadCount + videoCount + newsCount + imageCount
+    val otherCount: Int get() = links.sumOf { link -> link.others.size }
+
+    /** 분류된 모든 링크(기타 포함)의 합계 — 화면의 '전체' 건수. */
+    val fileCount: Int get() = downloadCount + videoCount + newsCount + imageCount + otherCount
 }
 
 /** 스크랩 실행 결과. */

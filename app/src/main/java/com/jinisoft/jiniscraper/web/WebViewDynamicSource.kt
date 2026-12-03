@@ -119,8 +119,10 @@ class WebViewDynamicSource(private val context: Context) {
             val links = parsed.links.orEmpty()
             val blocked = snapshot?.blocked == true
             val noResults = snapshot?.noResults == true
+            // 상단 메뉴/로그인 링크를 빼고, 실제 본문 결과 링크가 충분한지로 봅니다.
+            val resultLinks = SearchWaitSpec.countResultLinks(links, parsed.finalUrl)
             val stillEmptySearch = SearchWaitSpec.isSearchResultsPage(parsed.finalUrl) &&
-                links.size < MIN_RESULT_LINKS && !blocked && !noResults
+                resultLinks < SearchWaitSpec.MIN_RENDERED_RESULTS && !blocked && !noResults
 
             // 한 번 더: 쿠키가 막 자리 잡은 경우가 있어 새로 열어 한 번만 재시도합니다.
             if (attempt == 0 && stillEmptySearch) {
@@ -188,37 +190,45 @@ class WebViewDynamicSource(private val context: Context) {
         }
     }
 
-    /** 검색 결과 화면이 다 그려질 때까지 살펴봅니다(링크 수·안정성·차단 여부). */
+    /**
+     * 검색 결과 화면이 다 그려질 때까지 살펴봅니다.
+     *
+     * 상단 메뉴·로그인·푸터가 아닌 '본문 결과 링크 수'([Probe.results])가 충분해지고 화면이
+     * 안정될 때까지 기다리며, 결과가 적으면 아래로 스크롤해 지연 로딩되는 결과까지 불러옵니다.
+     */
     private suspend fun waitForResults(view: WebView) {
         val deadline = SystemClock.uptimeMillis() + SEARCH_WAIT_MS
         var stable = 0
         var lastUrl = ""
-        var lastAnchors = -1
+        var lastResults = -1
         var lastScrollAt = 0L
         while (SystemClock.uptimeMillis() < deadline) {
             delay(POLL_MS)
             val probe = readProbe(view) ?: continue
             if (probe.blocked || probe.noResults) return
 
-            val ready = SearchWaitSpec.isReady(
-                anchors = probe.anchors,
+            val ready = SearchWaitSpec.isResultsReady(
+                resultLinks = probe.results,
                 documentComplete = probe.complete,
                 noResults = probe.noResults,
                 blocked = probe.blocked,
             )
-            if (ready && probe.url == lastUrl && probe.anchors == lastAnchors) {
+            // 결과가 적어도 끝까지 내렸고 화면이 안정됐으면 더 기다리지 않습니다.
+            val settled = ready ||
+                (probe.complete && probe.atBottom && probe.results >= SearchWaitSpec.MIN_RENDERED_RESULTS)
+            if (settled && probe.url == lastUrl && probe.results == lastResults) {
                 stable++
             } else {
                 stable = 0
             }
-            if (ready && stable >= SearchWaitSpec.STABLE_POLLS - 1) return
+            if (settled && stable >= SearchWaitSpec.STABLE_POLLS - 1) return
 
             lastUrl = probe.url
-            lastAnchors = probe.anchors
+            lastResults = probe.results
 
-            // 결과가 적으면 아래로 살짝 내려 지연 로딩을 깨웁니다.
+            // 본문 결과가 아직 적으면 아래로 내려 지연 로딩을 깨웁니다.
             val now = SystemClock.uptimeMillis()
-            if (probe.anchors < SearchWaitSpec.MIN_RESULT_ANCHORS && now - lastScrollAt > 1_500L) {
+            if (!ready && now - lastScrollAt > SCROLL_INTERVAL_MS) {
                 lastScrollAt = now
                 evaluateQuiet(view, SCROLL_SCRIPT)
             }
@@ -234,7 +244,9 @@ class WebViewDynamicSource(private val context: Context) {
         return Probe(
             url = url,
             anchors = json.optInt("anchors", 0),
+            results = json.optInt("results", 0),
             complete = json.optBoolean("complete", false),
+            atBottom = json.optBoolean("atBottom", false),
             blocked = SearchWaitSpec.isChallenge(url, text),
             noResults = SearchWaitSpec.saysNoResults(text),
         )
@@ -273,7 +285,9 @@ class WebViewDynamicSource(private val context: Context) {
     private data class Probe(
         val url: String,
         val anchors: Int,
+        val results: Int,
         val complete: Boolean,
+        val atBottom: Boolean,
         val blocked: Boolean,
         val noResults: Boolean,
     ) {
@@ -282,30 +296,69 @@ class WebViewDynamicSource(private val context: Context) {
 
     companion object {
         private const val SETTLE_DELAY_MS = 900L
-        private const val MIN_RESULT_LINKS = 3
         private const val POLL_MS = 350L
         private const val SEARCH_WAIT_MS = 25_000L
         private const val RETRY_DELAY_MS = 1_200L
+        private const val SCROLL_INTERVAL_MS = 900L
 
-        /** 화면의 링크 수·준비 상태를 가볍게 확인하는 스크립트. */
+        /** 화면의 링크 수·본문 결과 수·준비 상태를 가볍게 확인하는 스크립트. */
         val PROBE_SCRIPT: String = """
             (function () {
               try {
+                function navHost(h) {
+                  var list = ['accounts.google.com','policies.google.com','support.google.com',
+                    'myaccount.google.com','gstatic.com','googleusercontent.com','googleadservices.com',
+                    'googlesyndication.com','doubleclick.net','recaptcha.net','clients6.google.com','apis.google.com'];
+                  for (var i = 0; i < list.length; i++) {
+                    if (h === list[i] || h.slice(-(list[i].length + 1)) === '.' + list[i]) return true;
+                  }
+                  return false;
+                }
+                function googleHost(h) {
+                  return h === 'google.com' || /(^|\.)google\.[a-z.]{2,}$/.test(h);
+                }
+                function useful(h, p) {
+                  var hosts = ['maps.google.','play.google.','news.google.','translate.google.',
+                    'finance.google.','shopping.google.','books.google.','trends.google.',
+                    'scholar.google.','flights.google.','earth.google.','photos.google.',
+                    'sites.google.','docs.google.','drive.google.','groups.google.'];
+                  for (var i = 0; i < hosts.length; i++) { if (h.indexOf(hosts[i]) === 0) return true; }
+                  var paths = ['/maps','/finance','/travel','/flights','/shopping','/books',
+                    '/trends','/translate','/amp/s/'];
+                  for (var j = 0; j < paths.length; j++) {
+                    if (p === paths[j] || p.indexOf(paths[j] + '/') === 0 || p.indexOf(paths[j] + '?') === 0) return true;
+                  }
+                  return false;
+                }
+                var isGoogleSerp = /^https?:\/\/([a-z0-9-]+\.)*google\.[a-z.]{2,}\//.test(location.href);
                 var a = document.querySelectorAll('a[href]');
-                var n = 0;
+                var anchors = 0, results = 0, seen = {};
                 for (var i = 0; i < a.length; i++) {
-                  var h = a[i].getAttribute('href') || '';
-                  if (h && h.indexOf('javascript:') !== 0 && h.indexOf('#') !== 0) n++;
+                  var raw = a[i].getAttribute('href') || '';
+                  if (!raw || raw.indexOf('javascript:') === 0 || raw.indexOf('#') === 0) continue;
+                  anchors++;
+                  var u;
+                  try { u = new URL(raw, document.baseURI); } catch (e) { continue; }
+                  if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+                  var h = u.hostname.toLowerCase();
+                  if (!h || navHost(h)) continue;
+                  if (isGoogleSerp && googleHost(h) && !useful(h, u.pathname.toLowerCase())) continue;
+                  if (seen[u.href]) continue;
+                  seen[u.href] = 1;
+                  results++;
                 }
                 var t = (document.body && document.body.innerText) ? document.body.innerText : '';
+                var atBottom = (window.innerHeight + window.scrollY) >= (document.body.scrollHeight - 8);
                 return JSON.stringify({
                   url: location.href,
-                  anchors: n,
+                  anchors: anchors,
+                  results: results,
                   complete: document.readyState === 'complete',
+                  atBottom: atBottom,
                   text: t.slice(0, 3000)
                 });
               } catch (e) {
-                return JSON.stringify({ url: location.href, anchors: 0, complete: true, text: '' });
+                return JSON.stringify({ url: location.href, anchors: 0, results: 0, complete: true, atBottom: true, text: '' });
               }
             })()
         """.trimIndent()
@@ -326,12 +379,12 @@ class WebViewDynamicSource(private val context: Context) {
               try {
                 var out = [], seen = {}, limit = 4000;
                 function abs(u) { try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
-                function push(u, t, d, m, i) {
+                function push(u, t, d, m, i, e) {
                   u = abs(u || '');
                   if (!u || !/^https?:/i.test(u)) return;
                   if (seen[u]) return;
                   seen[u] = 1;
-                  out.push({ u: u, t: (t || '').replace(/\s+/g, ' ').trim().slice(0, 300), d: !!d, m: !!m, i: !!i });
+                  out.push({ u: u, t: (t || '').replace(/\s+/g, ' ').trim().slice(0, 300), d: !!d, m: !!m, i: !!i, e: !!e });
                 }
                 var els = document.querySelectorAll('a[href],area[href],[data-href],[data-url],[data-download-url],[data-file],[data-link]');
                 for (var i = 0; i < els.length && out.length < limit; i++) {
@@ -344,10 +397,12 @@ class WebViewDynamicSource(private val context: Context) {
                   var dl = el.hasAttribute('download') || el.hasAttribute('data-download-url');
                   push(href, text, dl);
                 }
-                var media = document.querySelectorAll('video[src],video source[src],audio source[src],iframe[src],embed[src],track[src]');
+                var media = document.querySelectorAll('video[src],video source[src],iframe[src],embed[src]');
                 for (var j = 0; j < media.length && out.length < limit; j++) {
                   var m = media[j];
-                  push(m.getAttribute('src'), m.getAttribute('title') || '', false, true, false);
+                  var tag = (m.tagName || '').toLowerCase();
+                  var framed = (tag === 'iframe' || tag === 'embed');
+                  push(m.getAttribute('src'), m.getAttribute('title') || '', false, true, false, framed);
                 }
                 var imgs = document.querySelectorAll('img');
                 for (var k = 0; k < imgs.length && out.length < limit; k++) {

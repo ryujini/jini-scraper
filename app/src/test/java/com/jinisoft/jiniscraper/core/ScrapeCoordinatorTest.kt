@@ -121,7 +121,9 @@ class ScrapeCoordinatorTest {
 
         val result = (outcome as ScrapeOutcome.Success).result
         assertEquals(1, result.downloadCount)
-        assertEquals(3, result.videoCount)
+        // <video> 와 .m3u8 만 동영상이고, 정체를 알 수 없는 iframe(embed/abc)은 동영상이 아닙니다.
+        assertEquals(2, result.videoCount)
+        assertTrue(result.links[0].videos.none { it.url.contains("embed/abc") })
         assertTrue(result.links[0].downloads.all { it.kind == LinkKind.DOWNLOAD })
         assertTrue(result.links[0].videos.all { it.kind == LinkKind.VIDEO })
     }

@@ -7,6 +7,7 @@ enum class ResultKind(val label: String, val shortLabel: String) {
     VIDEO("동영상 링크", "동영상"),
     NEWS("뉴스 링크", "뉴스"),
     IMAGE("사진 링크", "사진"),
+    OTHER("기타 링크", "기타"),
 }
 
 /**
@@ -24,6 +25,7 @@ object ResultFilter {
             ResultKind.VIDEO -> LinkKind.VIDEO
             ResultKind.NEWS -> LinkKind.NEWS
             ResultKind.IMAGE -> LinkKind.IMAGE
+            ResultKind.OTHER -> LinkKind.OTHER
         }
         return result.links.mapNotNull { link ->
             val kept = link.links.filter { it.kind == wanted }
@@ -37,6 +39,7 @@ object ResultFilter {
         ResultKind.VIDEO -> result.videoCount
         ResultKind.NEWS -> result.newsCount
         ResultKind.IMAGE -> result.imageCount
+        ResultKind.OTHER -> result.otherCount
     }
 
     fun isEmpty(result: ScrapeResult, kind: ResultKind): Boolean = count(result, kind) == 0

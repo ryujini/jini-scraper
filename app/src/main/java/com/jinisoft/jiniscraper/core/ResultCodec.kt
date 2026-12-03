@@ -72,7 +72,7 @@ object ResultCodec {
                         label = child.optString("label"),
                         fromUrl = child.optString("fromUrl", url),
                         kind = runCatching { LinkKind.valueOf(child.optString("kind")) }
-                            .getOrDefault(LinkKind.DOWNLOAD),
+                            .getOrDefault(LinkKind.OTHER),
                     )
                 }
             }

@@ -101,17 +101,22 @@ class ScrapeCoordinator(
                 ),
             )
 
+            // 메인(루트) 페이지를 먼저 끝까지 분석합니다 — 링크를 모두 분류(뉴스·동영상·다운로드·사진·기타)해
+            // 결과와 건수를 이 단계에서 완성한 뒤에야 상세 페이지로 넘어갑니다.
+            val children = collectChildren(
+                page = page,
+                request = request,
+                filterByKeyword = request.targetKind == TargetKind.URL,
+                serp = isSearchRoot(request, root),
+            )
             val group = extractGroup(
                 page = page,
                 request = request,
                 title = page.title.ifBlank { UrlTools.host(root) },
                 url = root,
                 remainingBudget = (options.maxDownloadsTotal - state.totalFiles).coerceAtLeast(0),
-            )
-            val children = collectChildren(
-                page = page,
-                request = request,
-                filterByKeyword = request.targetKind == TargetKind.URL,
+                excludeFromOther = children.urls,
+                serp = isSearchRoot(request, root),
             )
 
             val visited = state.visited.toMutableSet()
@@ -127,7 +132,7 @@ class ScrapeCoordinator(
                 queue = queue.toList(),
                 done = if (group.links.isEmpty()) state.done else state.done + group,
                 visited = visited.toList(),
-                totalFiles = state.totalFiles + group.links.size,
+                totalFiles = state.totalFiles + group.countedLinks.size,
                 adSkipped = state.adSkipped + children.adSkipped,
                 duplicatesSkipped = state.duplicatesSkipped + children.duplicatesSkipped,
                 rootIndex = state.rootIndex + 1,
@@ -216,27 +221,35 @@ class ScrapeCoordinator(
                         note = "페이지를 열지 못했습니다 (HTTP ${page.statusCode})",
                     )
                 } else {
+                    // 이 페이지의 링크를 먼저 모두 분류한 뒤에야 더 깊은 페이지로 넘어갑니다.
+                    val children = if (item.depth < maxDepth) {
+                        collectChildren(
+                            page = page,
+                            request = request,
+                            filterByKeyword = request.targetKind == TargetKind.URL || item.depth >= 2,
+                            serp = isSearchRoot(request, item.url),
+                        )
+                    } else {
+                        null
+                    }
+                    if (children != null) {
+                        adSkipped += children.adSkipped
+                        duplicatesSkipped += children.duplicatesSkipped
+                    }
                     val extracted = extractGroup(
                         page = page,
                         request = request,
                         title = item.title.ifBlank { page.title }.ifBlank { UrlTools.host(item.url) },
                         url = item.url,
                         remainingBudget = (options.maxDownloadsTotal - totalFiles).coerceAtLeast(0),
+                        excludeFromOther = children?.urls ?: emptySet(),
+                        serp = isSearchRoot(request, item.url),
                     )
-                    totalFiles += extracted.links.size
+                    totalFiles += extracted.countedLinks.size
 
-                    if (item.depth < maxDepth) {
-                        val children = collectChildren(
-                            page = page,
-                            request = request,
-                            filterByKeyword = request.targetKind == TargetKind.URL || item.depth >= 2,
-                        )
-                        adSkipped += children.adSkipped
-                        duplicatesSkipped += children.duplicatesSkipped
-                        children.links.forEach { child ->
-                            if (done.size + queue.size < MAX_NODES && visited.add(child.url)) {
-                                queue.addLast(QueueItem(child.url, child.title, item.depth + 1))
-                            }
+                    children?.links?.forEach { child ->
+                        if (done.size + queue.size < MAX_NODES && visited.add(child.url)) {
+                            queue.addLast(QueueItem(child.url, child.title, item.depth + 1))
                         }
                     }
                     extracted
@@ -341,7 +354,8 @@ class ScrapeCoordinator(
                 ScrapeProgress.Stage.DONE,
                 (if (targetReached) "목표 건수 도달 · " else "완료 · ") +
                     "검색 링크 ${result.links.size}개 · 다운로드 ${result.downloadCount}개 · " +
-                    "동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개 · 사진 ${result.imageCount}개",
+                    "동영상 ${result.videoCount}개 · 뉴스 ${result.newsCount}개 · " +
+                    "사진 ${result.imageCount}개 · 기타 ${result.otherCount}개 (전체 ${result.fileCount}개)",
                 null,
                 result.fileCount,
                 result.links.size,
@@ -375,18 +389,34 @@ class ScrapeCoordinator(
         val links: List<SearchLink>,
         val adSkipped: Int,
         val duplicatesSkipped: Int,
-    )
+    ) {
+        val urls: Set<String> get() = links.mapTo(LinkedHashSet()) { it.url }
+    }
 
+    /** 구글 '검색 결과' 루트인지 — 이때만 SERP 전용 필터를 씁니다. */
+    private fun isSearchRoot(request: ScrapeRequest, url: String): Boolean =
+        request.targetKind == TargetKind.GOOGLE && SearchWaitSpec.isSearchResultsPage(url)
+
+    /**
+     * 다음에 살펴볼 '검색 링크'를 모으는 곳.
+     *
+     * [serp]가 true면 구글 검색 결과 페이지를 수집하는 중입니다. 이때는 광고·트래킹과
+     * 순수 구글 내비게이션/정책/계정 링크만 빼고, SNS·뉴스·유튜브·외부 사이트·유용한 구글 결과
+     * 카드(금융·지도·플레이 등)는 모두 모읍니다(첫 페이지 결과 누락 방지).
+     */
     private fun collectChildren(
         page: PageContent,
         request: ScrapeRequest,
         filterByKeyword: Boolean,
+        serp: Boolean = false,
     ): ChildLinks {
         var adSkipped = 0
         var duplicatesSkipped = 0
         val base = page.finalUrl
         val seen = LinkedHashSet<String>()
         val candidates = ArrayList<RawLink>()
+        // 구글 SERP 첫 페이지 결과가 기본 20개 상한에 중간에 잘리지 않도록 넉넉히 둡니다.
+        val cap = if (serp) maxOf(options.maxSearchLinks, SERP_MIN_LINKS) else options.maxSearchLinks
 
         for (link in page.linksOrParse()) {
             val resolved = UrlTools.resolve(base, link.url) ?: link.url
@@ -401,12 +431,18 @@ class ScrapeCoordinator(
                 adSkipped++
                 continue
             }
-            if (NoiseFilter.isNoise(url) || LinkRanker.isExcluded(url)) continue
-            if (link.downloadAttr || link.media) continue
-            if (DownloadDetector.isDownloadUrl(url) || VideoDetector.isVideoUrl(url) ||
-                NewsDetector.isNewsUrl(url)
-            ) {
-                continue
+            if (serp) {
+                // 결과 카드의 썸네일·끼워 넣은 플레이어는 '페이지'가 아니므로 검색 링크가 아닙니다.
+                if (link.image || link.media) continue
+                if (GoogleSerpFilter.isSerpNoise(url)) continue
+            } else {
+                if (NoiseFilter.isNoise(url) || LinkRanker.isExcluded(url)) continue
+                if (link.downloadAttr || link.media) continue
+                if (DownloadDetector.isDownloadUrl(url) || VideoDetector.isVideoUrl(url) ||
+                    NewsDetector.isNewsUrl(url)
+                ) {
+                    continue
+                }
             }
             if (filterByKeyword && request.keyword.isNotBlank() &&
                 !LinkRanker.matches(link.text, url, request.keyword) &&
@@ -415,7 +451,7 @@ class ScrapeCoordinator(
                 continue
             }
             candidates += link.copy(url = url, text = link.text.trim().ifBlank { UrlTools.host(url) })
-            if (candidates.size >= options.maxSearchLinks) break
+            if (candidates.size >= cap) break
         }
 
         val ranked = LinkRanker.rank(candidates, request.keyword)
@@ -426,12 +462,23 @@ class ScrapeCoordinator(
         )
     }
 
+    /**
+     * 페이지 하나의 링크를 종류별로 나눕니다.
+     *
+     * 뉴스·동영상·다운로드·사진을 먼저 뽑고, 어디에도 해당하지 않는 유효한 일반 링크는
+     * '기타'로 빠짐없이 남깁니다([excludeFromOther]는 다음 단계에서 따로 보여 줄 링크).
+     *
+     * [serp]는 구글 SERP 루트입니다. 이때는 구글 내비게이션/검색 탭 링크를 '기타'로 남기지 않습니다.
+     * 직접 URL + 키워드 검색이면 '기타'도 키워드에 맞는 링크만 남깁니다(검색 링크와 같은 기준).
+     */
     private fun extractGroup(
         page: PageContent,
         request: ScrapeRequest,
         title: String,
         url: String,
         remainingBudget: Int,
+        excludeFromOther: Set<String> = emptySet(),
+        serp: Boolean = false,
     ): SearchLink {
         val pageLinks = page.linksOrParse()
         val limit = minOf(options.maxDownloadsPerLink, remainingBudget.coerceAtLeast(0))
@@ -462,12 +509,27 @@ class ScrapeCoordinator(
         } else {
             emptyList()
         }
-        val found = news + videos + downloads + images
+        val keyword = request.keyword.trim()
+        val filterByKeyword = request.targetKind == TargetKind.URL && keyword.isNotBlank()
+        val otherCandidates = pageLinks
+            .filterNot { it.image || it.media }
+            .filterNot { link -> serp && GoogleSerpFilter.isSerpNoise(link.url) }
+            .filterNot { link ->
+                filterByKeyword &&
+                    !LinkRanker.matches(link.text, link.url, keyword) &&
+                    !LinkRanker.isPagination(link.text, link.url)
+            }
+        val others = if (wantAll || request.collectKind == ResultKind.OTHER) {
+            OtherDetector.extract(otherCandidates, url, options.maxOtherLinksPerPage, excludeFromOther)
+        } else {
+            emptyList()
+        }
+        val found = news + videos + downloads + images + others
         return SearchLink(
             title = title.ifBlank { UrlTools.host(url) }.take(200),
             url = url,
             links = found,
-            note = if (found.isEmpty()) "이 페이지에서는 다운로드·동영상·뉴스 링크를 찾지 못했습니다" else null,
+            note = if (found.isEmpty()) "이 페이지에서는 링크를 찾지 못했습니다" else null,
         )
     }
 
@@ -544,5 +606,8 @@ class ScrapeCoordinator(
     companion object {
         /** 한 번의 스크랩에서 열어 볼 페이지 수 상한(큐 폭주 방지). */
         const val MAX_NODES = 300
+
+        /** 구글 검색 첫 페이지 결과를 중간에 잘라 버리지 않기 위한 최소 상한. */
+        const val SERP_MIN_LINKS = 40
     }
 }

@@ -48,6 +48,12 @@ object UrlTools {
 
         val inner: String = when {
             isGoogleHost(host) && path.startsWith("/url") -> query["q"] ?: query["url"]
+            // 구글 AMP 결과 카드: /amp/s/example.com/기사 → 실제 기사 주소
+            isGoogleHost(host) && path.startsWith("/amp/s/") -> {
+                val rest = path.removePrefix("/amp/s/")
+                val withQuery = if (uri.rawQuery.isNullOrBlank()) rest else "$rest?${uri.rawQuery}"
+                "https://$withQuery"
+            }
             host.endsWith("facebook.com") && path.endsWith("/l.php") -> query["u"]
             host.endsWith("duckduckgo.com") && path.startsWith("/l/") -> query["uddg"]
             host.endsWith("bing.com") && path.startsWith("/ck/a") -> decodeBingTarget(query["u"])

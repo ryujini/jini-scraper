@@ -48,6 +48,7 @@ object ScrapeNotificationText {
         val extra = buildString {
             if (result.newsCount > 0) append(" · 뉴스 ${result.newsCount}건")
             if (result.imageCount > 0) append(" · 사진 ${result.imageCount}건")
+            if (result.otherCount > 0) append(" · 기타 ${result.otherCount}건")
         }
         return prefix + "다운로드 ${result.downloadCount}건 · 동영상 ${result.videoCount}건" +
             extra + " 수집 완료 (검색 링크 ${result.links.size}개)$ads"

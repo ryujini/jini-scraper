@@ -7,6 +7,7 @@ import org.json.JSONObject
  *
  * WebView 안에서 실행한 스크립트 결과 모양:
  * `{"url": "...", "title": "...", "text": "...", "links": [{"u": "...", "t": "...", "d": true}]}`
+ * (`m`=영상 요소, `e`=iframe/embed, `i`=사진)
  */
 object DynamicPageParser {
 
@@ -31,6 +32,7 @@ object DynamicPageParser {
                     downloadAttr = item.optBoolean("d", false),
                     media = item.optBoolean("m", false),
                     image = item.optBoolean("i", false),
+                    embed = item.optBoolean("e", false),
                 )
             }
         }

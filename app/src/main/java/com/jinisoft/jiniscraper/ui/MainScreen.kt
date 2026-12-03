@@ -82,6 +82,7 @@ import com.jinisoft.jiniscraper.core.ScrapeRequest
 import com.jinisoft.jiniscraper.core.ScrapeResult
 import com.jinisoft.jiniscraper.core.SearchLink
 import com.jinisoft.jiniscraper.core.TargetKind
+import com.jinisoft.jiniscraper.core.VideoDetector
 import com.jinisoft.jiniscraper.data.ExternalNetwork
 import com.jinisoft.jiniscraper.data.UrlHistoryStore
 import com.jinisoft.jiniscraper.scraper.ScrapePhase
@@ -509,7 +510,7 @@ fun MainScreen(
                     item {
                         Text(
                             text = if (resultKind == ResultKind.ALL) {
-                                "다운로드·동영상 링크를 찾지 못했습니다. 페이지가 동적이라면 '동적'으로 바꿔 다시 시도해 보세요."
+                                "링크를 찾지 못했습니다. 페이지가 동적이라면 '동적'으로 바꿔 다시 시도해 보세요."
                             } else {
                                 "'${resultKind.label}'에 해당하는 링크가 없습니다. 위 콤보에서 다른 종류를 골라 보세요."
                             },
@@ -747,10 +748,12 @@ private fun ResultSummary(
                 InfoChip("지금까지 수집 · 진행 중", color = JiniColors.Mint)
             }
             InfoChip("검색 링크 ${result.links.size}")
+            InfoChip("전체 ${result.fileCount}", color = JiniColors.OnDark)
             InfoChip("다운로드 ${result.downloadCount}", color = JiniColors.Amber)
             InfoChip("동영상 ${result.videoCount}", color = JiniColors.Video)
             InfoChip("뉴스 ${result.newsCount}", color = JiniColors.News)
             InfoChip("사진 ${result.imageCount}", color = JiniColors.Image)
+            InfoChip("기타 ${result.otherCount}", color = JiniColors.Muted)
             if (result.adSkipped > 0) {
                 InfoChip("광고 ${result.adSkipped} 제외", color = JiniColors.Muted)
             }
@@ -898,6 +901,10 @@ private fun SearchLinkCard(
                 Spacer(Modifier.width(4.dp))
                 InfoChip("사진 ${link.images.size}", color = JiniColors.Image)
             }
+            if (link.others.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                InfoChip("기타 ${link.others.size}", color = JiniColors.Muted)
+            }
         }
         link.links.forEach { item ->
             LinkRow(item = item, onCopy = onCopy, onOpen = onOpen)
@@ -915,20 +922,24 @@ private fun SearchLinkCard(
 
 @Composable
 private fun LinkRow(item: DownloadLink, onCopy: (String) -> Unit, onOpen: (String) -> Unit) {
-    val isVideo = item.kind == LinkKind.VIDEO
+    // '영상 보기'는 실제로 재생되는 영상 링크에만 붙입니다(저장된 옛 결과까지 다시 검사).
+    val isVideo = VideoDetector.isPlayable(item)
     val isNews = item.kind == LinkKind.NEWS
     val isImage = item.kind == LinkKind.IMAGE
+    val isDownload = item.kind == LinkKind.DOWNLOAD
     val tag = when {
         isVideo -> "동영상"
         isNews -> "뉴스"
         isImage -> "사진"
-        else -> "파일"
+        isDownload -> "파일"
+        else -> "기타"
     }
     val tagColor = when {
         isVideo -> JiniColors.Video
         isNews -> JiniColors.News
         isImage -> JiniColors.Image
-        else -> JiniColors.Amber
+        isDownload -> JiniColors.Amber
+        else -> JiniColors.Muted
     }
     Column(
         modifier = Modifier
@@ -974,7 +985,8 @@ private fun LinkRow(item: DownloadLink, onCopy: (String) -> Unit, onOpen: (Strin
                         isVideo -> "영상 보기"
                         isNews -> "기사 보기"
                         isImage -> "사진 보기"
-                        else -> "앱에서 열기"
+                        isDownload -> "파일 열기"
+                        else -> "링크 열기"
                     },
                     color = JiniColors.Mint,
                 )

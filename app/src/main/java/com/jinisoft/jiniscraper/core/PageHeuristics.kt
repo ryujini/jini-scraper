@@ -124,7 +124,11 @@ object NoiseFilter {
         if (UrlTools.isGoogleHost(host)) return true
         if (host.endsWith("gstatic.com") || host.endsWith("googleusercontent.com")) return true
         if (SEARCH_NOISE_HOSTS.any { host == it }) return true
+        return isAssetFile(url)
+    }
 
+    /** css·js·폰트·아이콘 같은 '페이지가 아니라 자원' 링크인지. */
+    fun isAssetFile(url: String): Boolean {
         val path = url.substringAfter("://").substringAfter('/', "").substringBefore('?')
         val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return ext.isNotEmpty() && ext in ASSET_EXTENSIONS

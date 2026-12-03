@@ -23,6 +23,7 @@ object HtmlLinkParser {
             downloadAttr: Boolean = false,
             media: Boolean = false,
             image: Boolean = false,
+            embed: Boolean = false,
         ) {
             if (href.isNullOrBlank()) return
             val resolved = UrlTools.resolve(baseUrl, href) ?: return
@@ -31,12 +32,13 @@ object HtmlLinkParser {
             val label = text.replace(Regex("\\s+"), " ").trim().take(300)
             val existing = found[clean]
             found[clean] = when {
-                existing == null -> RawLink(clean, label, downloadAttr, media, image)
+                existing == null -> RawLink(clean, label, downloadAttr, media, image, embed)
                 existing.text.isBlank() && label.isNotBlank() -> existing.copy(text = label)
                 else -> existing.copy(
                     downloadAttr = existing.downloadAttr || downloadAttr,
                     media = existing.media || media,
                     image = existing.image || image,
+                    embed = existing.embed || embed,
                 )
             }
         }
@@ -55,12 +57,21 @@ object HtmlLinkParser {
             }
         }
 
-        // 영상 요소
-        doc.select("video[src], video source[src], audio source[src], iframe[src], embed[src], track[src]")
-            .forEach { el ->
-                val text = el.attr("title").ifBlank { el.attr("aria-label") }
-                add(el.attr("src"), text, media = true)
-            }
+        // 영상 요소 — video/source 는 실제 영상, iframe/embed 는 끼워 넣은 화면(주소로 다시 검사)
+        doc.select("video[src], video source[src], track[src]").forEach { el ->
+            val text = el.attr("title").ifBlank { el.attr("aria-label") }
+            add(el.attr("src"), text, media = true)
+        }
+        doc.select("iframe[src], embed[src]").forEach { el ->
+            val text = el.attr("title").ifBlank { el.attr("aria-label") }
+            add(el.attr("src"), text, media = true, embed = true)
+        }
+
+        // 음원 요소는 동영상이 아니므로 일반 링크로만 둡니다(기타).
+        doc.select("audio source[src], audio[src]").forEach { el ->
+            val text = el.attr("title").ifBlank { el.attr("aria-label") }
+            add(el.attr("src"), text)
+        }
 
         // 사진 요소 — 1x1 추적 픽셀처럼 너무 작은 것은 뺍니다.
         doc.select("img").forEach { el ->

@@ -1,5 +1,6 @@
 package com.jinisoft.jiniscraper.core
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,5 +63,54 @@ class SearchWaitSpecTest {
     fun `검색 주소가 아니면 다시 그리지 않는다`() {
         val page = PageContent(finalUrl = "https://example.com/board", html = "<a href=\"/x\">x</a>")
         assertFalse(SearchWaitSpec.needsRendering(page, "https://example.com/board"))
+    }
+
+    @Test
+    fun `상단 메뉴와 로그인 링크는 결과 수에 세지 않는다`() {
+        val searchUrl = "https://www.google.com/search?q=예산"
+        val links = listOf(
+            RawLink("https://accounts.google.com/ServiceLogin", "로그인"),
+            RawLink("https://www.google.com/preferences", "설정"),
+            RawLink("https://policies.google.com/privacy", "개인정보"),
+            RawLink("https://support.google.com/websearch", "도움말"),
+            RawLink("https://www.google.com/search?q=예산&tbm=news", "뉴스"),
+            RawLink("https://example.com/a", "결과1"),
+            RawLink("https://www.youtube.com/watch?v=abc123", "결과2"),
+            RawLink("https://www.google.com/finance/quote/005930:KRX", "결과3"),
+            RawLink("https://www.instagram.com/example", "결과4"),
+        )
+        // 외부 사이트·유튜브·구글 금융 결과는 남고, 계정·정책·설정·검색 탭만 빠집니다.
+        assertEquals(4, SearchWaitSpec.countResultLinks(links, searchUrl))
+    }
+
+    @Test
+    fun `결과 링크 수로 준비 여부를 판단한다`() {
+        assertTrue(SearchWaitSpec.isResultsReady(6, true, noResults = false, blocked = false))
+        assertFalse(SearchWaitSpec.isResultsReady(5, true, noResults = false, blocked = false))
+        assertFalse(SearchWaitSpec.isResultsReady(20, false, noResults = false, blocked = false))
+        assertTrue(SearchWaitSpec.isResultsReady(0, false, noResults = true, blocked = false))
+        assertTrue(SearchWaitSpec.isResultsReady(0, false, noResults = false, blocked = true))
+    }
+
+    @Test
+    fun `네이버 검색은 네이버 자체 링크를 결과로 세지 않는다`() {
+        val searchUrl = "https://search.naver.com/search.naver?query=에임드바이오"
+        val links = listOf(
+            RawLink("https://search.naver.com/search.naver?where=news", "뉴스"),
+            RawLink("https://nid.naver.com/nidlogin", "로그인"),
+            RawLink("https://n.news.naver.com/mnews/article/001/0012345678", "기사"),
+            RawLink("https://www.hankyung.com/article/2026120212345", "기사2"),
+        )
+        assertEquals(1, SearchWaitSpec.countResultLinks(links, searchUrl))
+    }
+
+    @Test
+    fun `결과 링크가 모자라면 다시 그릴 대상으로 본다`() {
+        val searchUrl = "https://www.google.com/search?q=삼성전자"
+        val oneResult = PageContent(
+            finalUrl = searchUrl,
+            html = "<html><body><a href=\"https://news.example.com/1\">기사1</a></body></html>",
+        )
+        assertTrue(SearchWaitSpec.needsRendering(oneResult, searchUrl))
     }
 }

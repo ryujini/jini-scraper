@@ -13,7 +13,9 @@ object ResultFormatter {
             .append("다운로드 링크 ").append(result.downloadCount).append("개 · ")
             .append("동영상 링크 ").append(result.videoCount).append("개 · ")
             .append("뉴스 링크 ").append(result.newsCount).append("개 · ")
-            .append("사진 링크 ").append(result.imageCount).append("개")
+            .append("사진 링크 ").append(result.imageCount).append("개 · ")
+            .append("기타 링크 ").append(result.otherCount).append("개")
+            .append(" (전체 ").append(result.fileCount).append("개)")
         if (result.adSkipped > 0) builder.append(" · 광고 ").append(result.adSkipped).append("건 제외")
         builder.append('\n')
 
@@ -26,6 +28,7 @@ object ResultFormatter {
                     LinkKind.NEWS -> "뉴스"
                     LinkKind.IMAGE -> "사진"
                     LinkKind.DOWNLOAD -> "다운로드"
+                    LinkKind.OTHER -> "기타"
                 }
                 builder.append("   - [").append(tag).append("] ").append(item.url)
                 if (item.label.isNotBlank() && item.label != DownloadDetector.fileName(item.url)) {
