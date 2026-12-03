@@ -30,6 +30,13 @@ class OkHttpStaticSource(
     private val cookieProvider: (String) -> String? = { null },
 ) {
 
+    /** Content-Type 만 확인하는 짧은 요청용(긴 페이지 요청에 끌려 오래 기다리지 않게). */
+    private val probeClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .build()
+
     suspend fun fetch(url: String): PageContent = withContext(Dispatchers.IO) {
         // 설정에서 외부 인터넷을 끄면 정적 엔진도 아무 데도 접속하지 않습니다.
         if (!ExternalNetwork.isAllowed()) throw ScrapeException(ExternalNetwork.BLOCKED_MESSAGE)
@@ -62,7 +69,7 @@ class OkHttpStaticSource(
             .header("User-Agent", USER_AGENT)
             .header("Accept", "*/*")
         cookie(url)?.let { builder.header("Cookie", it) }
-        client.newCall(builder.build()).execute().use { response ->
+        probeClient.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) return null
             return response.header("Content-Type")
         }
@@ -74,7 +81,7 @@ class OkHttpStaticSource(
             .header("Accept", "*/*")
             .header("Range", "bytes=0-0")
         cookie(url)?.let { builder.header("Cookie", it) }
-        client.newCall(builder.build()).execute().use { response ->
+        probeClient.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) return null
             return response.header("Content-Type")
         }
