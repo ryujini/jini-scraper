@@ -144,8 +144,9 @@ class WebViewDynamicSource(private val context: Context) {
             val stillEmptySearch = searchPage && !blocked && !noResults &&
                 resultLinks < SearchWaitSpec.MIN_RENDERED_RESULTS
 
-            // 한 번 더: 쿠키가 막 자리 잡은 경우가 있어 새로 열어 한 번만 재시도합니다.
-            if (attempt == 0 && stillEmptySearch) {
+            // 한 번 더: 쿠키가 막 자리 잡았거나 로딩이 실패한 경우 새로 열어 한 번만 재시도합니다.
+            val loadFailed = mainFrameStatus == 0
+            if (attempt == 0 && (stillEmptySearch || loadFailed)) {
                 attempt++
                 delay(RETRY_DELAY_MS)
                 continue
