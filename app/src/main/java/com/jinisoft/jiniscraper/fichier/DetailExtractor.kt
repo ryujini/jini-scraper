@@ -80,9 +80,11 @@ object DetailExtractor {
         if (own.isNotBlank() && !generic && !own.startsWith("http") && own.length > 3) return own
         val parent = anchor.parent()?.text()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
         val cleaned = parent.replace(own, "").trim().trimEnd(':').trim()
+        val cleanedUsable = cleaned.length in 2..120 && !cleaned.contains("http", ignoreCase = true)
+        val ownUsable = own.isNotBlank() && !own.contains("http", ignoreCase = true)
         return when {
-            cleaned.length in 2..120 -> cleaned
-            own.isNotBlank() && !own.startsWith("http") -> own
+            cleanedUsable -> cleaned
+            ownUsable -> own
             else -> ""
         }
     }
