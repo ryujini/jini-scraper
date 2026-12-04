@@ -140,6 +140,10 @@ class FichierCoordinator(
                     val remaining = maxItems?.minus(items.size) ?: Int.MAX_VALUE
                     list.take(remaining.coerceAtLeast(0))
                 }
+            if (fresh.isEmpty() && !firstPage) {
+                message = "${pageNumber}페이지에서 새 글을 찾지 못해 여기서 마쳤습니다"
+                break
+            }
             if (fresh.isNotEmpty()) {
                 fresh.forEach { items += FichierItem(title = it.title, detailUrl = it.url) }
                 progress = progress.copy(
@@ -187,7 +191,6 @@ class FichierCoordinator(
             }
 
             if (maxItems != null && resolvedCount >= maxItems) break
-            if (fresh.isEmpty() && !firstPage) break
 
             val next = Pagination.nextUrl(listPage.html, listPage.finalUrl)
             if (next == null || Pagination.key(next) in visitedPages) break
